@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>English Daily Lab</title>
 <style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px/1.5 system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 </head>
@@ -59,6 +60,8 @@
 body { background: var(--bg); color: var(--ink); font-family: var(--f-ui); font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--brand); }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* iPhone : sous 16 px, Safari zoome sur les champs et la page reste décalée. */
+@media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }
 button { cursor: pointer; }
 a { color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -295,6 +298,7 @@ textarea { resize: vertical; min-height: 84px; }
 <script src="data.js"></script>
 <script src="data-general.js"></script>
 <script src="data-dialogues.js"></script>
+<script src="audio/manifest.js"></script>
 <script>
 (() => {
 "use strict";
@@ -417,14 +421,52 @@ function pickVoice() {
   const pool = same.length ? same : voices;
   return pool.find((v) => /natural|neural|google|samantha|daniel|aria|jenny|premium|enhanced/i.test(v.name)) || pool[0];
 }
-const canSpeak = () => !!synth;
+const canSpeak = () => !!synth || !!window.EN_AUDIO;
 let playingBtn = null;
 function markPlaying(btn, on) { if (playingBtn && playingBtn !== btn) playingBtn.classList.remove("playing"); playingBtn = on ? btn : null; if (btn) btn.classList.toggle("playing", on); }
+/* ---------- Fichiers audio enregistrés (MP3) ----------
+   Générés à l'avance par GitHub (voix libres Piper) : ils marchent sur iPhone, même en mode silencieux,
+   là où la voix du navigateur échoue souvent. Si un fichier manque, on repasse sur la voix du navigateur. */
+const AUD = window.EN_AUDIO ? { ver: window.EN_AUDIO.ver, m: new Set(window.EN_AUDIO.m), a: new Set(window.EN_AUDIO.a) } : null;
+function audioKey(t) {
+  const s = String(t).trim().replace(/\s+/g, " "); let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+const useFiles = () => !!AUD && S.prefs.engine !== "browser";
+function audioSrc(text, v = "m") {
+  if (!useFiles()) return null;
+  const k = audioKey(text);
+  if (AUD[v] && AUD[v].has(k)) return `audio/${v}/${k}.mp3?v=${AUD.ver}`;
+  if (v !== "m" && AUD.m.has(k)) return `audio/m/${k}.mp3?v=${AUD.ver}`;
+  return null;
+}
+const player = typeof Audio === "function" ? new Audio() : null;
+if (player) { player.preload = "auto"; player.setAttribute("playsinline", ""); }
+let playEnd = null;
+function playFile(src, rate) {
+  return new Promise((res) => {
+    if (playEnd) playEnd(true);
+    let done = false;
+    const fin = (ok) => { if (done) return; done = true; playEnd = null; player.onended = player.onerror = null; res(ok); };
+    playEnd = fin;
+    player.onended = () => fin(true);
+    player.onerror = () => fin(false);
+    player.src = src;
+    player.defaultPlaybackRate = rate; player.playbackRate = rate;
+    player.preservesPitch = true; player.webkitPreservesPitch = true;
+    const p = player.play();
+    if (p && p.catch) p.catch((e) => fin(!(e && e.name !== "AbortError")));
+  });
+}
+function stopFile() { if (player && playEnd) { try { player.pause(); } catch (e) {} playEnd(true); } }
 function speak(text, slow, btn) {
   DLG.seq++;
   const rate = slow ? 0.72 : Number(S.prefs.rate) || 1;
   markPlaying(btn, true);
-  return browserSpeak(text, rate).finally(() => markPlaying(btn, false));
+  const src = audioSrc(text);
+  const run = src ? playFile(src, slow ? 0.75 : rate).then((ok) => (ok ? null : browserSpeak(text, rate))) : browserSpeak(text, rate);
+  return run.finally(() => markPlaying(btn, false));
 }
 // iPhone/Safari : speak() doit être appelé tout de suite dans le clic (pas après un délai),
 // sinon iOS bloque le son. On garde aussi une référence aux phrases (bug de Safari/Chrome
@@ -462,7 +504,7 @@ function browserSpeak(text, rate, opt = {}) {
     }, 4000);
   });
 }
-function stopAudio() { DLG.seq++; if (synth) synth.cancel(); markPlaying(null, false); }
+function stopAudio() { DLG.seq++; stopFile(); if (synth) synth.cancel(); markPlaying(null, false); }
 
 /* ---------- Reconnaissance vocale ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -735,6 +777,8 @@ function dlgVoices() {
 function speakLine(d, i, slow) {
   const [who, en] = d.lines[i];
   const rate = slow ? 0.72 : Number(S.prefs.rate) || 1;
+  const src = audioSrc(en, who === "A" ? "a" : "m");
+  if (src) return playFile(src, slow ? 0.75 : rate).then((ok) => (ok ? null : browserSpeak(en, rate, dlgVoices()[who])));
   return browserSpeak(en, rate, dlgVoices()[who]);
 }
 function markLine(i) { app.querySelectorAll(".line").forEach((el) => el.classList.toggle("now", Number(el.dataset.line) === i)); }
@@ -1158,6 +1202,7 @@ function viewProfile() {
         <span class="small muted">L'anglais général est toujours inclus. Les changements s'appliquent aux prochaines cartes.</span></div>
     </section>
     <section class="panel form"><h3>Audio</h3>
+      ${AUD ? `<div class="row"><label class="lbl" for="optEngine">Source audio</label><select id="optEngine"><option value="auto" ${S.prefs.engine !== "browser" ? "selected" : ""}>Voix enregistrées (recommandé, marche aussi sur iPhone)</option><option value="browser" ${S.prefs.engine === "browser" ? "selected" : ""}>Voix du navigateur</option></select><span class="small muted">Les voix enregistrées sont américaines. L’accent et la voix ci-dessous concernent la voix du navigateur.</span></div>` : ""}
       <div class="row"><label class="lbl" for="optVoice">Voix principale</label><select id="optVoice"><option value="">Automatique (${S.prefs.accent === "en-GB" ? "britannique" : "américaine"})</option>${voices.map((v) => `<option value="${esc(v.name)}" ${S.prefs.voiceName === v.name ? "selected" : ""}>${esc(v.name)} · ${esc(v.lang)}</option>`).join("")}</select><span class="small muted">Les voix « Natural », « Online » ou « Google » sont les plus naturelles (Edge et Chrome). Les dialogues utilisent automatiquement une deuxième voix.</span></div>
       <div class="row"><label class="lbl" for="optAccent">Accent (voix du navigateur et reconnaissance vocale)</label><select id="optAccent"><option value="en-US" ${S.prefs.accent === "en-US" ? "selected" : ""}>Américain</option><option value="en-GB" ${S.prefs.accent === "en-GB" ? "selected" : ""}>Britannique</option></select></div>
       <div class="row"><label class="lbl" for="optRate">Vitesse normale : ${Number(S.prefs.rate).toFixed(2)}×</label><input type="range" id="optRate" min="0.7" max="1.3" step="0.05" value="${S.prefs.rate}" style="accent-color:var(--accent)"></div>
@@ -1305,6 +1350,7 @@ app.addEventListener("change", (ev) => {
   else if (el.id === "sName" || el.id === "sJob" || el.id === "sGoal") { S.profile = { ...(S.profile || {}), name: $("#sName").value.trim() || "Vous", job: $("#sJob").value.trim(), goal: $("#sGoal").value }; save(); updateHeader(); }
   else if (el.id === "sDaily") { S.prefs.daily = Number(el.value); save(); }
   else if (el.id === "sShare") { S.prefs.genShare = Number(el.value); save(); }
+  else if (el.id === "optEngine") { S.prefs.engine = el.value; save(); render(); }
   else if (el.id === "optVoice") { S.prefs.voiceName = el.value; save(); }
   else if (el.id === "optAccent") { S.prefs.accent = el.value; S.prefs.voiceName = ""; save(); render(); }
   else if (el.id === "optRate") { S.prefs.rate = Number(el.value); save(); render(); }
@@ -1316,6 +1362,21 @@ app.addEventListener("keydown", (ev) => {
 });
 
 render();
+
+/* ---------- Mise à jour automatique (app installée sur l'écran d'accueil) ---------- */
+const BUILD = "__BUILD__";
+function checkUpdate() {
+  if (BUILD.startsWith("__") || !window.fetch) return;
+  fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((o) => {
+    if (!o || !o.v || o.v === BUILD) return;
+    let last = 0; try { last = Number(sessionStorage.getItem("edl-reload")) || 0; } catch (e) {}
+    if (Date.now() - last < 60000) return;
+    try { sessionStorage.setItem("edl-reload", String(Date.now())); } catch (e) {}
+    location.reload();
+  }).catch(() => {});
+}
+checkUpdate();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
 })();
 </script>
 

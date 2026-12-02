@@ -22,6 +22,28 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Les MP3 déjà générés sont gardés d'un déploiement à l'autre : seules les nouvelles phrases sont créées.
+      - uses: actions/cache@v4
+        with:
+          path: audio
+          key: audio-v1-${{ hashFiles('data.js', 'data-general.js', 'data-dialogues.js', 'tools/*') }}
+          restore-keys: audio-v1-
+      - name: Générer les fichiers audio (Piper, voix libres)
+        run: |
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q piper-tts
+          mkdir -p models
+          python -m piper.download_voices --data-dir models en_US-lessac-medium en_US-ryan-medium
+          node tools/audio-texts.js > texts.json
+          python tools/build-audio.py texts.json models
+      - name: Numéro de version (mise à jour automatique de l'app)
+        run: |
+          echo "{\"v\":\"${GITHUB_SHA::8}\"}" > version.json
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" index.html
+          rm -rf models texts.json
       - uses: actions/configure-pages@v5
         with:
           enablement: true
