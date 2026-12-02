@@ -399,9 +399,16 @@ const curLevel = () => S.level || "B1";
 
 /* ---------- Voix ---------- */
 const synth = window.speechSynthesis || null;
-let voices = [], warmed = false;
-function loadVoices() { if (synth) voices = synth.getVoices().filter((v) => /^en[-_]/i.test(v.lang)); }
-if (synth) { loadVoices(); synth.onvoiceschanged = () => { loadVoices(); if (VIEW === "profil") render(); }; }
+let voices = [];
+// Voix « fantaisie » d'Apple (cloches, bulles…) : inutilisables pour apprendre.
+const NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|fred|kathy|bonnes nouvelles|mauvaises nouvelles|bouffon|bulles|cloches|violoncelles|orgue|murmure|trinoïdes|vibrato|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley)\b/i;
+function loadVoices() {
+  if (!synth) return;
+  const all = synth.getVoices().filter((v) => /^en[-_]/i.test(v.lang));
+  const real = all.filter((v) => !NOVELTY.test(v.name));
+  voices = real.length ? real : all;
+}
+if (synth) { loadVoices(); if (synth.addEventListener) synth.addEventListener("voiceschanged", () => { loadVoices(); }); synth.onvoiceschanged = () => { loadVoices(); if (VIEW === "profil") render(); }; }
 function pickVoice() {
   if (!voices.length) return null;
   if (S.prefs.voiceName) { const v = voices.find((x) => x.name === S.prefs.voiceName); if (v) return v; }
@@ -419,21 +426,40 @@ function speak(text, slow, btn) {
   markPlaying(btn, true);
   return browserSpeak(text, rate).finally(() => markPlaying(btn, false));
 }
+// iPhone/Safari : speak() doit être appelé tout de suite dans le clic (pas après un délai),
+// sinon iOS bloque le son. On garde aussi une référence aux phrases (bug de Safari/Chrome
+// qui « oublie » une phrase en cours et ne la termine jamais).
+const keepUtt = new Set();
+let audioHint = false;
 function browserSpeak(text, rate, opt = {}) {
   return new Promise((res) => {
     if (!synth) { toast("Ce navigateur ne sait pas lire le texte à voix haute."); return res(); }
-    synth.cancel();
-    if (S.prefs.primer && !warmed) { // réveille le moteur audio une première fois, en silence
-      warmed = true; const w = new SpeechSynthesisUtterance(" "); w.volume = 0; synth.speak(w);
+    if (!voices.length) loadVoices();
+    if (synth.speaking || synth.pending) synth.cancel();
+    try { synth.resume(); } catch (e) {}
+    const lead = S.prefs.primer ? Number(S.prefs.lead) || 0 : 0;
+    if (lead >= 100) { // court silence avant la phrase, pour ne pas couper le premier mot
+      const pre = new SpeechSynthesisUtterance(lead >= 450 ? ". ." : ".");
+      pre.volume = 0; pre.rate = 1; pre.lang = S.prefs.accent;
+      keepUtt.add(pre); pre.onend = pre.onerror = () => keepUtt.delete(pre);
+      synth.speak(pre);
     }
-    const go = () => {
-      const u = new SpeechSynthesisUtterance(text);
-      const v = opt.voice || pickVoice(); if (v) u.voice = v;
-      u.lang = v ? v.lang : S.prefs.accent; u.rate = rate; if (opt.pitch) u.pitch = opt.pitch;
-      u.onend = u.onerror = () => res();
-      synth.speak(u);
-    };
-    setTimeout(go, Math.max(60, Number(S.prefs.lead) || 0));
+    const u = new SpeechSynthesisUtterance(text);
+    const v = opt.voice || pickVoice(); if (v) u.voice = v;
+    u.lang = v ? v.lang : S.prefs.accent; u.rate = rate; u.volume = 1; if (opt.pitch) u.pitch = opt.pitch;
+    let started = false, done = false;
+    const finish = () => { if (done) return; done = true; keepUtt.delete(u); clearTimeout(guard); res(); };
+    u.onstart = () => { started = true; };
+    u.onend = finish;
+    u.onerror = (e) => { if (e && e.error && !/interrupted|canceled/.test(e.error) && !audioHint) { audioHint = true; toast("Le son n'a pas pu démarrer. Montez le volume, désactivez le mode silencieux, ou changez de voix dans Profil."); } finish(); };
+    keepUtt.add(u);
+    synth.speak(u);
+    // Si rien ne démarre (voix bloquée, iPhone en silencieux…), on prévient au lieu de rester muet.
+    const guard = setTimeout(() => {
+      if (started || done) return;
+      if (!synth.speaking && !audioHint) { audioHint = true; toast("Aucun son ? Vérifiez le volume et le mode silencieux de l'iPhone (bouton sur le côté), puis réessayez."); }
+      if (!synth.speaking) finish();
+    }, 4000);
   });
 }
 function stopAudio() { DLG.seq++; if (synth) synth.cancel(); markPlaying(null, false); }
@@ -1282,7 +1308,7 @@ app.addEventListener("change", (ev) => {
   else if (el.id === "optVoice") { S.prefs.voiceName = el.value; save(); }
   else if (el.id === "optAccent") { S.prefs.accent = el.value; S.prefs.voiceName = ""; save(); render(); }
   else if (el.id === "optRate") { S.prefs.rate = Number(el.value); save(); render(); }
-  else if (el.id === "optPrimer") { S.prefs.primer = el.checked; warmed = false; save(); }
+  else if (el.id === "optPrimer") { S.prefs.primer = el.checked; save(); }
   else if (el.id === "optLead") { S.prefs.lead = Number(el.value); save(); render(); }
 });
 app.addEventListener("keydown", (ev) => {
