@@ -260,7 +260,16 @@ textarea { resize: vertical; min-height: 84px; }
 .review-list { display: grid; gap: 10px; }
 .review-list .it { border: 1px solid var(--line); border-radius: 13px; padding: 12px 14px; display: grid; gap: 4px; }
 
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); padding: 11px 16px; border-radius: 12px; font-size: 0.9rem; z-index: 20; max-width: calc(100% - 32px); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+.abar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 21; width: min(420px, calc(100% - 24px)); box-sizing: border-box; display: grid; grid-template-columns: auto 1fr; gap: 4px 9px; align-items: center; padding: 9px 13px; border-radius: 13px; background: var(--ink); color: var(--bg); font-size: 0.85rem; box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+.abar-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gold, #c8902e); }
+.abar[data-s="play"] .abar-dot { background: #2fbf71; animation: pulse 1s infinite; }
+.abar[data-s="done"] .abar-dot { background: #2fbf71; }
+.abar[data-s="err"] .abar-dot { background: #e5484d; }
+.abar-p { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: rgb(127 127 127 / 0.35); overflow: hidden; }
+.abar-p i { display: block; height: 100%; width: 0; background: #2fbf71; transition: width .2s linear; }
+.abar[data-s="err"] .abar-p i { background: #e5484d; }
+@keyframes pulse { 50% { opacity: .35; } }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); padding: 11px 16px; border-radius: 12px; font-size: 0.9rem; z-index: 20; max-width: calc(100% - 32px); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
 .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sp 0.8s linear infinite; }
 @keyframes sp { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .btn { transition: none; } }
@@ -294,6 +303,7 @@ textarea { resize: vertical; min-height: 84px; }
 
 <main class="wrap" id="app"></main>
 <div class="toast" id="toast" hidden></div>
+<div class="abar" id="abar" hidden role="status" aria-live="polite"><span class="abar-dot"></span><span class="abar-t" id="abarT"></span><span class="abar-p"><i id="abarP"></i></span></div>
 
 <script src="data.js"></script>
 <script src="data-general.js"></script>
@@ -441,6 +451,17 @@ function audioSrc(text, v = "m") {
   if (v !== "m" && AUD.m.has(k)) return `audio/m/${k}.mp3?v=${AUD.ver}`;
   return null;
 }
+let abarT = null;
+const fmtT = (x) => (isFinite(x) ? `0:${String(Math.max(0, Math.floor(x))).padStart(2, "0")}` : "–");
+// Barre d'état de l'audio : chargement, lecture (avec progression), terminé, ou erreur expliquée.
+function abar(state, text, pct) {
+  const el = $("#abar"); if (!el) return;
+  clearTimeout(abarT);
+  el.hidden = false; el.dataset.s = state; $("#abarT").textContent = text;
+  if (pct !== undefined) $("#abarP").style.width = Math.max(0, Math.min(100, pct)) + "%";
+  if (state === "done") abarT = setTimeout(() => (el.hidden = true), 1800);
+  if (state === "err") abarT = setTimeout(() => (el.hidden = true), 7000);
+}
 const player = typeof Audio === "function" ? new Audio() : null;
 if (player) { player.preload = "auto"; player.setAttribute("playsinline", ""); }
 let playEnd = null;
@@ -448,18 +469,26 @@ function playFile(src, rate) {
   return new Promise((res) => {
     if (playEnd) playEnd(true);
     let done = false;
-    const fin = (ok) => { if (done) return; done = true; playEnd = null; player.onended = player.onerror = null; res(ok); };
+    const fin = (ok, why) => {
+      if (done) return; done = true; playEnd = null; player.onended = player.onerror = player.ontimeupdate = player.onwaiting = null; clearTimeout(slowT);
+      if (why) abar("err", why, 100); else if (ok) abar("done", "Lecture terminée", 100);
+      res(ok);
+    };
     playEnd = fin;
+    abar("load", "Chargement du son…", 0);
+    const slowT = setTimeout(() => { if (!done && player.paused) abar("load", "Chargement lent… vérifiez la connexion", 0); }, 3000);
     player.onended = () => fin(true);
-    player.onerror = () => fin(false);
+    player.onerror = () => fin(false, "Fichier audio introuvable : passage à la voix du navigateur");
+    player.onwaiting = () => { if (!done) abar("load", "Chargement du son…"); };
+    player.ontimeupdate = () => { if (!done && player.duration) abar("play", `Lecture ${fmtT(player.currentTime)} / ${fmtT(player.duration)}`, (player.currentTime / player.duration) * 100); };
     player.src = src;
     player.defaultPlaybackRate = rate; player.playbackRate = rate;
     player.preservesPitch = true; player.webkitPreservesPitch = true;
     const p = player.play();
-    if (p && p.catch) p.catch((e) => fin(!(e && e.name !== "AbortError")));
+    if (p && p.catch) p.catch((e) => { if (e && e.name === "AbortError") return fin(true); fin(false, e && e.name === "NotAllowedError" ? "Le téléphone a bloqué le son : touchez à nouveau « Écouter »" : "Lecture impossible (" + ((e && e.name) || "erreur") + ")"); });
   });
 }
-function stopFile() { if (player && playEnd) { try { player.pause(); } catch (e) {} playEnd(true); } }
+function stopFile() { if (player && playEnd) { try { player.pause(); } catch (e) {} playEnd(true); $("#abar").hidden = true; } }
 function speak(text, slow, btn) {
   DLG.seq++;
   const rate = slow ? 0.72 : Number(S.prefs.rate) || 1;
@@ -490,21 +519,22 @@ function browserSpeak(text, rate, opt = {}) {
     const v = opt.voice || pickVoice(); if (v) u.voice = v;
     u.lang = v ? v.lang : S.prefs.accent; u.rate = rate; u.volume = 1; if (opt.pitch) u.pitch = opt.pitch;
     let started = false, done = false;
-    const finish = () => { if (done) return; done = true; keepUtt.delete(u); clearTimeout(guard); res(); };
-    u.onstart = () => { started = true; };
+    const finish = (why) => { if (done) return; done = true; keepUtt.delete(u); clearTimeout(guard); if (typeof why === "string") abar("err", why, 100); else abar("done", "Lecture terminée", 100); res(); };
+    abar("load", "Voix du navigateur : démarrage…", 0);
+    u.onstart = () => { started = true; abar("play", "Lecture (voix du navigateur)…", 10); };
+    u.onboundary = (e) => { if (e && e.charIndex >= 0) abar("play", "Lecture (voix du navigateur)…", ((e.charIndex + 1) / text.length) * 100); };
     u.onend = finish;
-    u.onerror = (e) => { if (e && e.error && !/interrupted|canceled/.test(e.error) && !audioHint) { audioHint = true; toast("Le son n'a pas pu démarrer. Montez le volume, désactivez le mode silencieux, ou changez de voix dans Profil."); } finish(); };
+    u.onerror = (e) => { if (e && e.error && !/interrupted|canceled/.test(e.error)) finish("Voix du navigateur en erreur (" + e.error + ")"); else finish(); };
     keepUtt.add(u);
     synth.speak(u);
     // Si rien ne démarre (voix bloquée, iPhone en silencieux…), on prévient au lieu de rester muet.
     const guard = setTimeout(() => {
       if (started || done) return;
-      if (!synth.speaking && !audioHint) { audioHint = true; toast("Aucun son ? Vérifiez le volume et le mode silencieux de l'iPhone (bouton sur le côté), puis réessayez."); }
-      if (!synth.speaking) finish();
+      if (!synth.speaking) finish("Aucun son : la voix du navigateur ne répond pas (mode silencieux ? volume ?)");
     }, 4000);
   });
 }
-function stopAudio() { DLG.seq++; stopFile(); if (synth) synth.cancel(); markPlaying(null, false); }
+function stopAudio() { DLG.seq++; stopFile(); if (synth) synth.cancel(); markPlaying(null, false); const b = $("#abar"); if (b) b.hidden = true; }
 
 /* ---------- Reconnaissance vocale ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;

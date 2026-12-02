@@ -33,8 +33,7 @@ jobs:
           restore-keys: audio-v1-
       - name: Générer les fichiers audio (Piper, voix libres)
         run: |
-          sudo apt-get install -y -qq ffmpeg > /dev/null
-          pip install -q piper-tts
+          pip install -q piper-tts lameenc
           mkdir -p models
           python -m piper.download_voices --data-dir models en_US-lessac-medium en_US-ryan-medium
           node tools/audio-texts.js > texts.json
