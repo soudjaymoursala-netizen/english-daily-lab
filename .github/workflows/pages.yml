@@ -41,7 +41,7 @@ jobs:
       - name: Numéro de version (mise à jour automatique de l'app)
         run: |
           echo "{\"v\":\"${GITHUB_SHA::8}\"}" > version.json
-          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" index.html
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" index.html sw.js
           rm -rf models texts.json
       - uses: actions/configure-pages@v5
         with:
