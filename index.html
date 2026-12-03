@@ -370,6 +370,8 @@ textarea { resize: vertical; min-height: 84px; }
 <script src="data.js"></script>
 <script src="data-general.js"></script>
 <script src="data-dialogues.js"></script>
+<script src="data-dialogues2.js"></script>
+<script src="data-more.js"></script>
 <script src="data-grammar.js"></script>
 <script src="data-cert.js"></script>
 <script src="data-num.js"></script>
@@ -431,6 +433,11 @@ const mkE = (dom, lvl, e) => ({ id: `e|${dom}|${e[0]}`, t: "e", dom, lvl, en: e[
     (window.EN_GEN_WORDS[l] || []).forEach((w) => addItem(mkW("gen", l, w), GEN_ORDER.w[l]));
     (window.EN_GEN_EXPR[l] || []).forEach((e) => addItem(mkE("gen", l, e), GEN_ORDER.e[l]));
   }
+})();
+(function loadMore() { // lot 4 : verbes à particule, mots fréquents, collocations, vocabulaire métier avancé
+  const MW = window.EN_MORE_WORDS || {}, MC = window.EN_COLLOC || {}, MP = window.EN_MORE_PRO || {}, ME = window.EN_MORE_PRO_EXPR || {};
+  for (const l of LEVELS) { (MW[l] || []).forEach((w) => addItem(mkW("gen", l, w), GEN_ORDER.w[l])); (MC[l] || []).forEach((e) => addItem(mkE("gen", l, e), GEN_ORDER.e[l])); }
+  for (const d of PRO) { (MP[d] || []).forEach((w) => addItem(mkW(d, "C1", w), PRO_ORDER.w)); (ME[d] || []).forEach((e) => addItem(mkE(d, "B2", e), PRO_ORDER.e)); }
 })();
 const sentence = (it) => (it.t === "w" ? it.ex : it.en);
 const sentenceFr = (it) => (it.t === "w" ? it.exFr : it.fr);
@@ -1022,6 +1029,11 @@ function trackAnswer(q, r) {
   for (const k of ["rid", "wid", "spid"]) if (q[k]) S.seenT[q[k]] = dkey();
   if (q.kind === "write" || q.kind === "speak") return;
   if (q.topic) { const a = S.gt[q.topic] || [0, 0]; a[0] += r.ok ? 1 : 0; a[1]++; S.gt[q.topic] = a; }
+  if (!r.ok && q.item && ITEMS.has(q.item)) { // un mot raté revient vite en révision
+    const c = S.srs[q.item];
+    if (!c) { S.srs[q.item] = { b: 1, d: addDays(dkey(), 1), n: 0, l: 0, a: dkey() }; if (T) T.srsAdd = (T.srsAdd || 0) + 1; }
+    else if (c.d > addDays(dkey(), 1)) { c.b = Math.max(1, c.b - 2); c.d = addDays(dkey(), 1); if (T) T.srsAdd = (T.srsAdd || 0) + 1; }
+  }
   const k = errKey(q), e = S.err[k];
   if (!r.ok) S.err[k] = { q: slimQ(q), n: (e ? e.n : 0) + 1, s: 0, d: dkey() };
   else if (e) { e.s++; if (e.s >= 2) delete S.err[k]; } // retiré après 2 bonnes réponses de suite
@@ -1506,7 +1518,7 @@ function viewResult() {
   let title, sub;
   if (T.kind === "placement") { title = `Votre niveau : ${rec.lvl}`; sub = rec.below ? "Le niveau A2 n'est pas encore validé : les leçons commencent par les bases et montent progressivement." : `${LV_NAME[rec.lvl]}. Les leçons sont maintenant réglées sur ${rec.lvl} et ${nextLvl(rec.lvl)}.`; }
   else if (T.kind === "exam") { title = rec.pass ? `Examen ${rec.target} réussi` : `Examen ${rec.target} : pas encore`; sub = rec.pass ? `Félicitations, vous passez au niveau ${rec.target}.` : "Il faut 75 % au total et 60 % en compréhension orale. Révisez les points ci-dessous et repassez-le quand vous voulez."; }
-  else { title = `Score : ${rec.score} %`; sub = rec.score >= 90 ? "Excellent. Passez à une nouvelle série." : rec.score >= 70 ? "Bien. Refaites la même série pour viser 100 %." : "Refaites la même série : la répétition fixe les points manqués."; }
+  else { title = `Score : ${rec.score} %`; sub = (T.srsAdd ? `${T.srsAdd} mot${T.srsAdd > 1 ? "s" : ""} raté${T.srsAdd > 1 ? "s" : ""} reviendr${T.srsAdd > 1 ? "ont" : "a"} demain dans vos révisions. ` : "") + (rec.score >= 90 ? "Excellent. Passez à une nouvelle série." : rec.score >= 70 ? "Bien. Refaites la même série pour viser 100 %." : "Refaites la même série : la répétition fixe les points manqués."); }
   return `<section class="panel hero">
       <div class="ring" style="--p:${rec.score}"><div><span><b>${rec.score}</b><small>sur 100</small></span></div></div>
       <div style="display:grid;gap:8px"><div class="eyebrow">${esc(T.title)}</div><h2>${esc(title)}</h2><p class="muted" style="margin:0">${esc(sub)}</p>
