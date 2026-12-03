@@ -118,6 +118,17 @@ main { padding-block: 22px calc(96px + env(safe-area-inset-bottom, 0px)); displa
 .skcard p { margin: 0; color: var(--muted); font-size: 0.88rem; }
 .skcard .acts { display: flex; flex-wrap: wrap; gap: 7px; }
 .skcard .v { font-family: var(--f-mono); font-size: 0.75rem; color: var(--muted); margin-left: auto; font-weight: 500; }
+.passage { white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 0.95rem; line-height: 1.6; overflow-wrap: anywhere; }
+.passage .pt { display: block; font-family: var(--f-mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; white-space: normal; }
+.gridc { display: grid; gap: 8px; }
+.gridc label { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.gridc input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.recrow { display: grid; gap: 10px; }
+.recrow audio { width: 100%; }
+.scorebox { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.scorebox div { background: var(--surface-2); border-radius: 12px; padding: 12px; display: grid; gap: 2px; }
+.scorebox b { font-size: 1.5rem; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.scorebox span { color: var(--muted); font-size: 0.82rem; }
 .hub { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
 .hub a { display: grid; gap: 4px; padding: 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); text-decoration: none; box-shadow: var(--shadow); }
 .hub a b { font-size: 1.05rem; }
@@ -281,6 +292,7 @@ textarea { resize: vertical; min-height: 84px; }
 .skill { display: grid; grid-template-columns: 120px 1fr 48px; gap: 12px; align-items: center; font-size: 0.9rem; }
 .skill .v { font-family: var(--f-mono); text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 420px) { .skill { grid-template-columns: 96px 1fr 44px; } }
+.skills.wide .skill { grid-template-columns: 112px 1fr 84px; }
 .ladder { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .ladder div { border-radius: 12px; padding: 10px 6px; text-align: center; background: var(--surface-2); font-weight: 800; }
 .ladder div small { display: block; font-weight: 500; font-size: 0.7rem; color: var(--muted); }
@@ -359,6 +371,7 @@ textarea { resize: vertical; min-height: 84px; }
 <script src="data-general.js"></script>
 <script src="data-dialogues.js"></script>
 <script src="data-grammar.js"></script>
+<script src="data-cert.js"></script>
 <script src="audio/manifest.js"></script>
 <script>
 (() => {
@@ -424,11 +437,12 @@ const itemsOf = (filter) => [...ITEMS.values()].filter(filter);
 
 /* ================= État ================= */
 const LS_KEY = "edl-state-v1", LS_CUSTOM = "edl-custom-v1";
-const SK = ["vocab", "grammar", "conj", "listen", "dict", "pron"];
+const SK = ["vocab", "grammar", "conj", "listen", "dict", "read", "write", "speak", "pron"];
+const SCORE_SK = new Set(["dict", "pron", "write", "speak"]);
 const defaultState = () => ({
   v: 2, upd: 0, start: dkey(), profile: null, level: null, levelHist: [], tests: [],
   prefs: { domains: PRO.slice(), genShare: 0.5, daily: 10, engine: "auto", accent: "en-US", rate: 1, audioFirst: true, voiceName: "", lead: 250, primer: true },
-  dlg: {}, days: {}, srs: {}, act: {}, sk: { vocab: [0, 0], grammar: [0, 0], conj: [0, 0], listen: [0, 0], dict: [0, 0], pron: [0, 0] }, gt: {}, err: {}
+  dlg: {}, days: {}, srs: {}, act: {}, sk: { vocab: [0, 0], grammar: [0, 0], conj: [0, 0], listen: [0, 0], dict: [0, 0], read: [0, 0], write: [0, 0], speak: [0, 0], pron: [0, 0] }, gt: {}, err: {}, seenT: {}
 });
 let S = defaultState();
 let CUSTOM = [];
@@ -464,7 +478,7 @@ function save() {
 function saveCustom() { try { localStorage.setItem(LS_CUSTOM, JSON.stringify(CUSTOM)); } catch (e) {} }
 function bump(n = 1) { const k = dkey(); S.act[k] = (S.act[k] || 0) + n; }
 function addSkill(sk, ok, n = 1) { const a = S.sk[sk] || [0, 0]; a[0] += ok; a[1] += n; S.sk[sk] = a; }
-const skillPct = (sk) => { const a = S.sk[sk] || [0, 0]; return a[1] ? Math.round(sk === "dict" || sk === "pron" ? a[0] / a[1] : (a[0] / a[1]) * 100) : null; };
+const skillPct = (sk) => { const a = S.sk[sk] || [0, 0]; return a[1] ? Math.round(SCORE_SK.has(sk) ? a[0] / a[1] : (a[0] / a[1]) * 100) : null; };
 const curLevel = () => S.level || "B1";
 
 /* ---------- Voix ---------- */
@@ -616,6 +630,63 @@ function startListening(btn, onPartial, onDone) {
     return;
   }
   toast("La reconnaissance vocale n'est pas disponible dans ce navigateur. Essayez Chrome ou Edge.");
+}
+
+/* ---------- Enregistrement de la voix (marche aussi dans l'app iPhone, sans reconnaissance vocale) ---------- */
+const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+const REC = { on: false, url: null, qi: -1, mr: null, stream: null, chunks: [], t0: 0, tm: null, max: 45, discard: false };
+function recStart(max) {
+  stopAudio();
+  navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => {
+    REC.stream = st; REC.chunks = []; REC.discard = false;
+    const mr = new MediaRecorder(st); REC.mr = mr;
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) REC.chunks.push(e.data); };
+    mr.onstop = () => {
+      st.getTracks().forEach((t) => t.stop());
+      if (REC.discard) { REC.discard = false; return; }
+      if (REC.url) URL.revokeObjectURL(REC.url);
+      REC.url = URL.createObjectURL(new Blob(REC.chunks, { type: mr.mimeType || "audio/mp4" }));
+      REC.qi = T ? T.i : -1; render();
+    };
+    mr.start(); REC.on = true; REC.t0 = Date.now(); REC.max = max; render();
+    REC.tm = setInterval(() => { const sec = Math.floor((Date.now() - REC.t0) / 1000); const el = $("#recTime"); if (el) el.textContent = sec; if (sec >= REC.max) recStop(); }, 250);
+  }).catch(() => toast("Micro refusé ou indisponible. Sur iPhone : Réglages > Safari > Micro > Autoriser, puis réessayez."));
+}
+function recStop(discard) {
+  clearInterval(REC.tm); REC.on = false; REC.discard = !!discard;
+  try { if (REC.mr && REC.mr.state !== "inactive") REC.mr.stop(); } catch (e) {}
+  if (discard && REC.stream) REC.stream.getTracks().forEach((t) => t.stop());
+}
+function recReset() { if (REC.on) recStop(true); if (REC.url) URL.revokeObjectURL(REC.url); REC.url = null; REC.qi = -1; }
+function recHtml(max) {
+  if (!canRecord()) return `<div class="notice warn">L'enregistrement n'est pas disponible ici. Parlez à voix haute, puis comparez avec le modèle.</div>`;
+  const mine = REC.url && T && REC.qi === T.i;
+  return `<div class="recrow">${REC.on ? `<button class="btn mic live big" data-recstop="1">■ Arrêter · <span id="recTime">0</span> s / ${max} s</button>` : `<button class="btn mic big" data-recstart="${max}">${ICON.mic}${mine ? "Réenregistrer" : "Enregistrer ma réponse"}</button>`}
+    ${mine && !REC.on ? `<span class="small muted">Réécoutez-vous :</span><audio controls playsinline src="${REC.url}"></audio>` : ""}</div>`;
+}
+const WGRID = ["J'ai couvert tous les points demandés", "Ouverture et formule de fin adaptées (ou introduction et conclusion)", "Phrases correctes : temps, accords, ordre des mots", "Vocabulaire précis, sans mot français", "Longueur respectée et ton adapté"];
+const SGRID = { read: ["Aucun mot sauté ni ajouté", "Mots difficiles bien prononcés", "Intonation naturelle, pauses aux virgules et aux points", "Rythme régulier, ni trop vite ni trop lent", "Terminé dans le temps"],
+  other: ["J'ai parlé sans long silence", "Prononciation claire (th, h, terminaisons -ed et -s)", "Phrases complètes et grammaire correcte", "Vocabulaire précis", "J'ai répondu à toute la consigne dans le temps"] };
+const gridHtml = (items) => `<div class="result"><b>Évaluez-vous honnêtement en comparant avec le modèle</b><div class="gridc">${items.map((c, i) => `<label><input type="checkbox" data-gi="${i}"><span>${esc(c)}</span></label>`).join("")}</div></div><div class="actions"><button class="btn primary" data-gridok="1">Valider mon auto-évaluation</button></div>`;
+const nWords = (t) => (String(t).trim().match(/\S+/g) || []).length;
+function writeBody(q, r) {
+  const w = byId(WRITE, q.wid); if (!w) return "";
+  let h = `<div class="notice"><b>${esc(w.type)} · points à couvrir :</b><br>${w.points.map((x) => "• " + esc(x)).join("<br>")}</div>`;
+  const typed = r ? r.typed : T.tmp && T.tmp.typed;
+  if (typed === undefined || typed === null) return h + `<textarea id="writeInput" rows="9" placeholder="Écrivez en anglais…" spellcheck="false" autocomplete="off" autocapitalize="sentences"></textarea><div class="actions between"><span class="small muted" id="wcount">0 mot</span><button class="btn primary" data-writeok="1">J'ai fini</button></div>`;
+  h += `<div class="result"><b>Votre texte · ${nWords(typed)} mots</b><div class="passage">${esc(typed)}</div><b>Modèle de réponse</b><div class="passage">${esc(w.model)}</div></div>`;
+  return h + (r ? `<div class="score">Auto-évaluation : ${r.score} %</div>` : gridHtml(WGRID));
+}
+function speakBody(q, r) {
+  const t = byId(SPEAK, q.spid); if (!t) return "";
+  let h = `<div class="small muted">Préparez-vous ${t.prep} secondes, puis parlez ${t.time} secondes au maximum.</div><div class="passage">${esc(t.text)}</div>`;
+  if (t.kind !== "read" && canSpeak()) h += `<div class="actions">${audioBtns(t.text, "Écouter la question")}</div>`;
+  const graded = !!r, model = t.model || t.text;
+  if (!graded) h += recHtml(t.time);
+  else if (REC.url && REC.qi === T.i) h += `<audio controls playsinline src="${REC.url}" style="width:100%"></audio>`;
+  if (!graded && !(T.tmp && T.tmp.spoke)) return h + `<div class="actions"><button class="btn ${REC.url && REC.qi === T.i ? "primary" : ""}" data-speakdone="1">J'ai parlé : voir le modèle</button></div>`;
+  h += `<div class="result"><b>${t.kind === "read" ? "Écoutez le modèle et comparez" : "Exemple de bonne réponse"}</b>${t.kind === "read" ? "" : `<div class="passage">${esc(model)}</div>`}${canSpeak() ? `<div class="actions">${audioBtns(model, "Écouter le modèle")}</div>` : ""}</div>`;
+  return h + (graded ? `<div class="score">Auto-évaluation : ${r.score} %</div>` : gridHtml(t.kind === "read" ? SGRID.read : SGRID.other));
 }
 
 /* ---------- Comparaison de textes ---------- */
@@ -841,6 +912,10 @@ function practicePool(src) {
 }
 function buildPractice(mode, src, opts = {}) {
   if (mode === "smart") return buildSmart();
+  if (mode === "read") { const r1 = fresh(READ, null), r2 = fresh(READ.filter((r) => r !== r1), null); return [...readQs(r1), ...(r2 ? readQs(r2) : [])]; }
+  if (mode === "qr") { const up = src === "all" ? "C2" : nextLvl(curLevel()); return shuffle(QR.filter((x) => lvIdx(x[3]) <= lvIdx(up))).slice(0, 10).map(qrQ); }
+  if (mode === "write") return [writeQ(fresh(WRITE, null))];
+  if (mode === "speak") return ["read", "answer", "opinion"].map((k) => speakQ(fresh(SPEAK.filter((t) => t.kind === k), null)));
   if (mode === "errors") return errorQs(10);
   if (mode === "redo") return (opts.qs || []).map(reshuffle);
   if (mode === "topic") { const t = topicById(opts.topic); return t ? shuffle([...t.q.map((g) => topicQ(g, t)), ...t.cj.map((c) => conjQ(c, t))]) : []; }
@@ -868,14 +943,70 @@ function buildPractice(mode, src, opts = {}) {
   }
   return shuffle(qs);
 }
-const MODE_NAME = { listen: "Compréhension orale", vocab: "Vocabulaire", grammar: "Grammaire", dict: "Dictée", mix: "Mélange complet", smart: "Série personnalisée", errors: "Mes erreurs", redo: "Questions ratées", topic: "Fiche de grammaire", irreg: "Verbes irréguliers", prod: "Écrire le mot", cloze: "Phrases à compléter", expr: "Expressions à compléter", conj: "Conjugaison" };
+/* ---------- Lecture, question-réponse, écriture, oral, mini-certification ---------- */
+const READ = window.EN_READ || [], QR = window.EN_QR || [], WRITE = window.EN_WRITE || [], SPEAK = window.EN_SPEAK || [];
+const byId = (arr, id) => arr.find((x) => x.id === id) || null;
+const readQs = (r) => r.qs.map((g) => mcq({ sk: "read", lvl: r.lvl, rid: r.id, prompt: g[0], explain: g[3] }, g[1][g[2]], g[1].filter((_, k) => k !== g[2])));
+const qrQ = (x) => mcq({ sk: "listen", lvl: x[3], mode: "qr", prompt: "Écoutez la question, puis choisissez la meilleure réponse.", say: x[0], audioOnly: true, reveal: x[0], explain: x[4] }, x[1][x[2]], x[1].filter((_, k) => k !== x[2]));
+const writeQ = (w) => ({ kind: "write", sk: "write", lvl: w.lvl, wid: w.id, prompt: w.prompt });
+const SPEAK_LAB = { read: "Lisez ce texte à voix haute.", answer: "Répondez à la question, à l'oral.", opinion: "Donnez votre avis à l'oral et justifiez-le." };
+const speakQ = (t) => ({ kind: "speak", sk: "speak", lvl: t.lvl, spid: t.id, prompt: SPEAK_LAB[t.kind] });
+// Choisit l'élément le moins récemment vu, de préférence à votre niveau ou au suivant.
+function fresh(arr, lv) {
+  const cur = curLevel(), nx = nextLvl(cur);
+  const near = arr.filter((x) => lv ? x.lvl === lv : x.lvl === cur || x.lvl === nx);
+  const pool = shuffle(near.length ? near : arr);
+  return pool.sort((a, b) => (S.seenT[a.id] || "").localeCompare(S.seenT[b.id] || ""))[0];
+}
+// Répartit les questions sur tous les niveaux (pour estimer le niveau, comme un vrai test).
+function spread(arr, n, lv) {
+  const g = {};
+  shuffle(arr).forEach((x) => { const L = lv(x); (g[L] = g[L] || []).push(x); });
+  const ks = LEVELS.filter((L) => g[L]), out = [];
+  while (out.length < n && ks.some((L) => g[L].length)) for (const L of ks) if (g[L].length && out.length < n) out.push(g[L].pop());
+  return out;
+}
+const CERT_PARTS = ["Vocabulaire et grammaire", "Écoute", "Dictée", "Lecture", "Écriture", "Expression orale"];
+function buildCert() {
+  const items = shuffle(itemsOf((x) => x.dom === "gen" || S.prefs.domains.includes(x.dom)));
+  const part = (k, qs) => qs.map((q) => ({ ...q, part: k }));
+  const vg = [...spread(items, 5, (x) => x.lvl).map((it, k) => vocabQ(it, k % 2 === 1)), ...spread(TOPICS.flatMap((t) => t.q.map((g) => ({ g, t, lvl: t.lvl }))), 5, (x) => x.lvl).map((x) => topicQ(x.g, x.t))];
+  const used = new Set(vg.map((q) => q.item));
+  const rest = items.filter((x) => !used.has(x.id) && sentence(x));
+  const lis = [...spread(rest.slice(0, 200), 6, (x) => x.lvl).map(listenQ), ...spread(QR, 6, (x) => x[3]).map(qrQ)].map((q) => ({ ...q, once: true }));
+  const dct = spread((rest.length > 230 ? rest.slice(200) : rest).filter((x) => sentence(x).split(" ").length <= 16), 3, (x) => x.lvl).map(dictQ);
+  const lo = READ.filter((r) => lvIdx(r.lvl) <= lvIdx("B2")), hi = READ.filter((r) => lvIdx(r.lvl) >= lvIdx("B2"));
+  const r1 = fresh(lo, null) || READ[0], r2 = fresh(hi.filter((r) => r !== r1), null) || READ[1];
+  const sp = ["read", "answer", "opinion"].map((k) => speakQ(fresh(SPEAK.filter((t) => t.kind === k), null)));
+  return [...part(0, shuffle(vg)), ...part(1, shuffle(lis)), ...part(2, dct), ...part(3, [...readQs(r1), ...readQs(r2)]), ...part(4, [writeQ(fresh(WRITE, null))]), ...part(5, sp)];
+}
+// Conversion indicative : niveau CECR par compétence et échelle sur 990 inspirée du TOEIC (non officielle).
+const certLvl = (p) => (p < 30 ? "A2" : p < 50 ? "B1" : p < 70 ? "B2" : p < 88 ? "C1" : "C2");
+const r5 = (x) => Math.max(5, Math.min(495, Math.round(x / 5) * 5));
+const toeicLvl = (t) => (t >= 945 ? "C1" : t >= 785 ? "B2" : t >= 550 ? "B1" : t >= 225 ? "A2" : "A1");
+function certScore(qs, res) {
+  const sc = {};
+  qs.forEach((q, k) => {
+    const r = res[k], key = q.part === 0 ? "vg" : q.sk === "listen" ? "listen" : q.sk;
+    const v = !r ? 0 : SCORE_SK.has(q.sk) ? (r.score || 0) / 100 : r.ok ? 1 : 0;
+    sc[key] = sc[key] || [0, 0]; sc[key][0] += v; sc[key][1]++;
+  });
+  const P = {}; for (const k of Object.keys(sc)) P[k] = Math.round((sc[k][0] / sc[k][1]) * 100);
+  const L = r5(5 + 4.9 * (0.75 * (P.listen || 0) + 0.25 * (P.dict || 0)));
+  const R = r5(5 + 4.9 * (0.6 * (P.read || 0) + 0.4 * (P.vg || 0)));
+  return { P, L, R, tot: L + R, sp: Math.round((P.speak || 0) * 2), wr: Math.round((P.write || 0) * 2), lvl: toeicLvl(L + R) };
+}
+const CERT_SK = [["vg", "Vocabulaire et grammaire"], ["listen", "Écoute"], ["dict", "Dictée"], ["read", "Lecture"], ["write", "Écriture"], ["speak", "Expression orale"]];
+const MODE_NAME = { read: "Lecture", qr: "Question-réponse (écoute)", write: "Écriture", speak: "Tâches orales", listen: "Compréhension orale", vocab: "Vocabulaire", grammar: "Grammaire", dict: "Dictée", mix: "Mélange complet", smart: "Série personnalisée", errors: "Mes erreurs", redo: "Questions ratées", topic: "Fiche de grammaire", irreg: "Verbes irréguliers", prod: "Écrire le mot", cloze: "Phrases à compléter", expr: "Expressions à compléter", conj: "Conjugaison" };
 
 /* ---------- Carnet d'erreurs et suivi des points faibles ---------- */
 const errKey = (q) => [q.sk, q.mode || "", q.item || "", q.topic || "", q.prompt].join("|");
-const slimQ = (q) => { const o = {}; for (const k of ["kind", "sk", "lvl", "item", "mode", "topic", "prompt", "hint", "opts", "ans", "accept", "explain", "reveal", "sayAfter", "say", "text", "tr", "audioOnly"]) if (q[k] !== undefined && q[k] !== null) o[k] = q[k]; return o; };
-const slimR = (r) => { if (!r) return null; const o = { ok: !!r.ok }; for (const k of ["pick", "score", "typed", "near"]) if (r[k] !== undefined) o[k] = r[k]; return o; };
+const slimQ = (q) => { const o = {}; for (const k of ["kind", "sk", "lvl", "item", "mode", "topic", "rid", "wid", "spid", "part", "once", "prompt", "hint", "opts", "ans", "accept", "explain", "reveal", "sayAfter", "say", "text", "tr", "audioOnly"]) if (q[k] !== undefined && q[k] !== null) o[k] = q[k]; return o; };
+const slimR = (r) => { if (!r) return null; const o = { ok: !!r.ok }; for (const k of ["pick", "score", "typed", "near", "grid"]) if (r[k] !== undefined) o[k] = r[k]; return o; };
 function reshuffle(q) { q = { ...q }; return q.opts && q.ans >= 0 ? mcq(q, q.opts[q.ans], q.opts.filter((_, k) => k !== q.ans)) : q; }
 function trackAnswer(q, r) {
+  for (const k of ["rid", "wid", "spid"]) if (q[k]) S.seenT[q[k]] = dkey();
+  if (q.kind === "write" || q.kind === "speak") return;
   if (q.topic) { const a = S.gt[q.topic] || [0, 0]; a[0] += r.ok ? 1 : 0; a[1]++; S.gt[q.topic] = a; }
   const k = errKey(q), e = S.err[k];
   if (!r.ok) S.err[k] = { q: slimQ(q), n: (e ? e.n : 0) + 1, s: 0, d: dkey() };
@@ -923,7 +1054,7 @@ function smartReason() {
   else if (w.newTopic) parts.push(`nouvelle fiche : ${w.newTopic.t.title.toLowerCase()}`);
   return parts.join(" · ");
 }
-const SK_NAME = { vocab: "Vocabulaire", grammar: "Grammaire", conj: "Conjugaison", listen: "Compréhension orale", dict: "Dictée", pron: "Prononciation" };
+const SK_NAME = { vocab: "Vocabulaire", grammar: "Grammaire", conj: "Conjugaison", listen: "Compréhension orale", dict: "Dictée", read: "Lecture", write: "Écriture", speak: "Expression orale", pron: "Prononciation" };
 
 /* Déroulé d'un test (positionnement, examen, série) */
 let T = null;
@@ -932,6 +1063,7 @@ function startRun(kind, opts = {}) {
   let qs, title;
   if (kind === "placement") { qs = buildPlacement(); title = "Test de positionnement"; }
   else if (kind === "exam") { qs = buildExam(opts.target); title = `Examen de passage ${opts.target}`; }
+  else if (kind === "cert") { qs = buildCert(); title = "Mini-certification"; }
   else { qs = buildPractice(opts.mode, opts.src, opts); title = opts.mode === "topic" ? `Grammaire · ${(topicById(opts.topic) || {}).title || ""}` : opts.mode === "irreg" && opts.lv ? `Verbes irréguliers ${opts.lv}` : `Série · ${MODE_NAME[opts.mode]}`; }
   if (!qs.length) { toast("Pas assez de contenu pour cette série."); return; }
   T = { kind, title, qs, i: 0, res: [], fb: kind === "practice", opts, plays: 0, done: false };
@@ -943,14 +1075,14 @@ function replayRun() { if (!T) return; T = { ...T, qs: T.qs.map((q) => (q.opts ?
 function answer(r) {
   const q = T.qs[T.i];
   T.res[T.i] = r;
-  addSkill(q.sk, q.sk === "dict" ? r.score : r.ok ? 1 : 0);
+  addSkill(q.sk, SCORE_SK.has(q.sk) ? r.score || 0 : r.ok ? 1 : 0);
   trackAnswer(q, r);
   bump(); save();
   if (!T.fb) nextQ(); else { saveRun(); render(); }
 }
 function nextQ() {
   stopAudio();
-  T.i++; T.plays = 0;
+  T.i++; T.plays = 0; T.tmp = null; recReset();
   if (T.i >= T.qs.length) finishRun(); else saveRun();
   render(); window.scrollTo(0, 0);
   autoPlayQ();
@@ -958,7 +1090,7 @@ function nextQ() {
 // La touche « Suivant » compte comme geste de l'utilisateur : on peut lancer le son tout de suite, même sur iPhone.
 function autoPlayQ() {
   const q = T && !T.done && T.qs[T.i];
-  if (!q || T.res[T.i] || !q.say || !(q.audioOnly || q.sk === "dict") || S.prefs.autoplay === false || !canSpeak()) return;
+  if (!q || T.res[T.i] || !q.say || !(q.audioOnly || q.sk === "dict") || S.prefs.autoplay === false || !canSpeak() || (q.once && T.kind === "cert")) return;
   speak(q.say, false, app.querySelector("[data-say]"));
 }
 function finishRun() {
@@ -969,7 +1101,8 @@ function finishRun() {
     by[q.sk] = by[q.sk] || [0, 0]; by[q.sk][0] += r.ok ? 1 : 0; by[q.sk][1]++;
     per[q.lvl] = per[q.lvl] || [0, 0]; per[q.lvl][0] += r.ok ? 1 : 0; per[q.lvl][1]++;
   });
-  const ok = T.res.filter((r) => r && r.ok).length, score = pct(ok, T.qs.length);
+  const val = (q, r) => (!r ? 0 : q.kind === "write" || q.kind === "speak" ? (r.score || 0) / 100 : r.ok ? 1 : 0);
+  const score = Math.round((T.qs.reduce((a, q, k) => a + val(q, T.res[k]), 0) / T.qs.length) * 100);
   const rec = { d: dkey(), kind: T.kind, score, by };
   if (T.kind === "placement") {
     let reached = null;
@@ -982,6 +1115,8 @@ function finishRun() {
     const li = by.listen ? by.listen[0] / by.listen[1] : 1;
     rec.target = T.opts.target; rec.pass = score >= 75 && li >= 0.6;
     if (rec.pass && lvIdx(T.opts.target) > lvIdx(curLevel())) { S.level = T.opts.target; S.levelHist.push({ d: dkey(), lvl: T.opts.target, how: "Examen réussi" }); }
+  } else if (T.kind === "cert") {
+    rec.cert = certScore(T.qs, T.res); rec.score = Math.round(Object.values(rec.cert.P).reduce((a, b) => a + b, 0) / Object.keys(rec.cert.P).length); rec.lvl = rec.cert.lvl;
   } else { rec.mode = T.opts.mode; if (T.opts.topic) rec.topic = T.opts.topic; }
   rec.id = Date.now(); rec.title = T.title;
   rec.qs = T.qs.map((q, k) => ({ q: slimQ(q), r: slimR(T.res[k]) }));
@@ -1183,7 +1318,7 @@ function viewHome() {
       <div class="tile"><div class="n">${streak()}</div><div class="l">jours d'affilée</div></div>
       <div class="tile"><div class="n">${Object.keys(S.srs).length}</div><div class="l">cartes apprises</div></div>
       <div class="tile"><div class="n">${Object.values(S.srs).filter((r) => r.b >= 6).length}</div><div class="l">maîtrisées (30 j +)</div></div>
-      <div class="tile"><div class="n">${last ? last.score + " %" : "–"}</div><div class="l">${last ? (last.kind === "exam" ? `dernier examen ${last.target}` : "test de positionnement") : "aucun test"}</div></div>
+      <div class="tile"><div class="n">${last ? last.score + " %" : "–"}</div><div class="l">${last ? (last.kind === "exam" ? `dernier examen ${last.target}` : last.kind === "cert" ? "mini-certification" : "test de positionnement") : "aucun test"}</div></div>
     </div>`;
 }
 
@@ -1261,12 +1396,16 @@ function viewPractice() {
       <div class="seg" role="group" aria-label="Source des questions">${[["cards", "Mes cartes"], ["level", `Mon niveau (${curLevel()}-${nextLvl(curLevel())})`], ["all", "Toute la banque"]].map(([k, l]) => `<button data-src="${k}" aria-pressed="${prSrc === k}">${l}</button>`).join("")}</div></section>
     <div class="panel smart" style="gap:10px"><div class="eyebrow">Recommandé pour vous</div><h3 style="margin:0">Série personnalisée</h3><p style="margin:0">Construite à partir de vos résultats : ${esc(smartReason())}.</p>
       <div class="actions"><button class="btn primary" data-practice="smart">Lancer ma série</button>${Object.keys(S.err).length ? `<button class="btn" data-practice="errors">Réviser mes erreurs (${Object.keys(S.err).length})</button>` : ""}${b("mix", "Mélange complet")}</div></div>
+    <div class="panel" style="gap:10px;border-color:var(--gold)"><div class="eyebrow">Format examen</div><h3 style="margin:0">Mini-certification · environ 35 minutes</h3><p style="margin:0">Inspirée du TOEIC, en plus court : vocabulaire et grammaire, écoute (une seule écoute), dictée, lecture de documents, un e-mail à écrire et trois tâches orales. Vous obtenez un niveau estimé par compétence et un score indicatif sur 990.</p>
+      <div class="actions"><button class="btn gold" data-cert="1">Commencer la mini-certification</button></div></div>
     <div class="skgrid">
       ${card("📚", "Vocabulaire", sv("vocab"), "Retrouver et écrire les mots et expressions, du français vers l'anglais et en contexte.", b("prod", "Écrire le mot", 1) + b("cloze", "Phrases à compléter") + b("expr", "Expressions") + b("vocab", "QCM"))}
-      ${card("🎧", "Écoute", sv("listen"), "Comprendre sans le texte : phrases isolées puis conversations complètes.", b("listen", "Phrases entendues", 1) + `<a class="btn" href="#dialogues">Dialogues</a>`)}
+      ${card("🎧", "Écoute", sv("listen"), "Comprendre sans le texte : phrases isolées puis conversations complètes.", b("listen", "Phrases entendues", 1) + b("qr", "Question-réponse") + `<a class="btn" href="#dialogues">Dialogues</a>`)}
+      ${card("📄", "Lecture", sv("read"), "E-mails, notes, procédures et articles, avec questions de compréhension comme au TOEIC.", b("read", "Deux documents", 1))}
+      ${card("📝", "Écriture", sv("write"), "Un e-mail ou un avis argumenté, puis comparaison avec un modèle et grille d'auto-évaluation.", b("write", "Une tâche d'écriture", 1))}
       ${card("✍️", "Dictée", sv("dict"), "Écrire ce que vous entendez, corrigé mot à mot. Entraîne l'oreille et l'orthographe.", b("dict", "Dictée de phrases", 1))}
       ${card("🧩", "Grammaire &amp; conjugaison", sv("grammar"), "Règles en contexte, temps à conjuguer et verbes irréguliers.", b("grammar", "Grammaire", 1) + b("conj", "Conjugaison") + `<a class="btn" href="#grammaire">Fiches de cours</a>`)}
-      ${card("🗣️", "Expression orale", sv("pron"), "Répéter après le modèle (shadowing), puis jouer un rôle dans un dialogue.", `<a class="btn primary" href="#prononciation">Shadowing</a><a class="btn" href="#dialogues">Jeu de rôle</a>`)}
+      ${card("🗣️", "Expression orale", sv("pron"), "Lire à voix haute, répondre à une question, donner son avis : vous vous enregistrez, vous réécoutez, vous comparez avec le modèle.", b("speak", "Tâches orales", 1) + `<a class="btn" href="#prononciation">Shadowing</a><a class="btn" href="#dialogues">Jeu de rôle</a>`)}
       <div class="skcard"><h3>Dernières séries</h3>${recent.length ? `<div class="hist">${recent.map((t) => `<div><span class="d">${esc(frDate(t.d, { day: "numeric", month: "short" }))}</span><span>${esc(MODE_NAME[t.mode] || "Série")}</span><span class="${t.score >= 70 ? "ok-t" : "ko-t"}">${t.score} %</span></div>`).join("")}</div>` : `<p>Vos scores apparaîtront ici.</p>`}</div>
     </div>`;
 }
@@ -1276,17 +1415,22 @@ function viewTest() {
   if (T.done) return viewResult();
   const q = T.qs[T.i], r = T.res[T.i];
   const prog = pct(T.i, T.qs.length);
-  const head = `<section class="head"><div><div class="eyebrow">${esc(T.title)}</div><h2>Question ${T.i + 1} sur ${T.qs.length}</h2></div>
+  const head = `<section class="head"><div><div class="eyebrow">${esc(T.title)}${T.kind === "cert" && q.part !== undefined ? ` · partie ${q.part + 1}/6 : ${esc(CERT_PARTS[q.part])}` : ""}</div><h2>Question ${T.i + 1} sur ${T.qs.length}</h2></div>
     <button class="btn ghost" data-quit="1">Quitter</button></section>
     <div class="bar"><span style="width:${prog}%"></span></div>`;
   let body = `<div class="meta"><span class="l"><span class="chip">${esc(SK_NAME[q.sk])}</span>${T.kind === "practice" ? `<span class="chip lv">${esc(q.lvl)}</span>` : ""}</span><span>${T.kind === "practice" ? "Correction immédiate" : "Réponse enregistrée sans correction"}</span></div>`;
+  const rd = q.rid && byId(READ, q.rid);
+  if (rd) body += `<div class="passage"><span class="pt">${esc(rd.type)} · ${esc(rd.title)}</span>${esc(rd.text)}</div>`;
   if (String(q.prompt).includes("___")) body += `<div class="prompt">${esc(q.prompt).replace("___", '<span class="blank">&nbsp;</span>')}</div>`;
   else if (q.sk === "dict") body += `<div class="prompt">${esc(q.prompt)}</div>`;
   else if (q.audioOnly) body += `<div class="prompt">${esc(q.prompt)}</div>`;
   else body += `<div class="prompt">${esc(q.prompt)}</div>`;
-  if (q.say && canSpeak()) body += `<div class="actions">${audioBtns(q.say, q.audioOnly || q.sk === "dict" ? "Écouter" : "Écouter le mot", q.audioOnly || q.sk === "dict")}<span class="muted small">Réécoutez autant que nécessaire.</span></div>`;
+  if (q.say && canSpeak() && q.once && T.kind === "cert") body += `<div class="actions"><button class="btn audio big" data-once="1" ${T.plays || r ? "disabled" : ""}>${ICON.play}${T.plays || r ? "Déjà écouté" : "Écouter (une seule écoute)"}</button><span class="muted small">Comme à l'examen : une seule écoute.</span></div>`;
+  else if (q.say && canSpeak()) body += `<div class="actions">${audioBtns(q.say, q.audioOnly || q.sk === "dict" ? "Écouter" : "Écouter le mot", q.audioOnly || q.sk === "dict")}<span class="muted small">Réécoutez autant que nécessaire.</span></div>`;
   else if (q.audioOnly && !canSpeak()) body += `<div class="notice warn">Audio indisponible : voici la phrase. « ${esc(q.say)} »</div>`;
-  if (q.kind === "type") {
+  if (q.kind === "write") body += writeBody(q, r);
+  else if (q.kind === "speak") body += speakBody(q, r);
+  else if (q.kind === "type") {
     if (q.hint) body += `<div class="hintline">Indice : ${esc(q.hint)}</div>`;
     if (!r) body += `<input type="text" class="typein" id="typeInput" placeholder="Votre réponse en anglais" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"><div class="actions"><button class="btn primary" data-typeok="1">Valider</button><button class="btn ghost" data-typeskip="1">Je ne sais pas</button></div>`;
     else body += typeResult(q, r);
@@ -1325,10 +1469,25 @@ function typeResult(q, r) {
   if (say && canSpeak()) h += `<div class="actions">${audioBtns(say, "Écouter")}${micBtn(say)}</div><div class="mic-out" hidden></div>`;
   return h;
 }
-const qGood = (q) => (q.kind === "type" ? q.accept.join(" ou ") : q.sk === "dict" ? q.text : q.opts && q.ans >= 0 ? q.opts[q.ans] : "");
-const qYour = (q, r) => (!r ? "Pas de réponse" : q.kind === "type" || q.sk === "dict" ? r.typed || "Je ne sais pas" : r.pick >= 0 && q.opts ? q.opts[r.pick] : "Je ne sais pas");
+const qGood = (q) => (q.kind === "write" ? (byId(WRITE, q.wid) || {}).model || "" : q.kind === "speak" ? (byId(SPEAK, q.spid) || {}).model || (byId(SPEAK, q.spid) || {}).text || "" : q.kind === "type" ? q.accept.join(" ou ") : q.sk === "dict" ? q.text : q.opts && q.ans >= 0 ? q.opts[q.ans] : "");
+const qYour = (q, r) => (!r ? "Pas de réponse" : q.kind === "speak" ? `Réponse orale, auto-évaluée à ${r.score || 0} %` : q.kind === "write" ? r.typed || "" : q.kind === "type" || q.sk === "dict" ? r.typed || "Je ne sais pas" : r.pick >= 0 && q.opts ? q.opts[r.pick] : "Je ne sais pas");
+function viewCertResult(rec) {
+  const c = rec.cert;
+  return `<section class="panel hero">
+      <div class="ring" style="--p:${rec.score}"><div><span><b>${esc(c.lvl)}</b><small>estimé</small></span></div></div>
+      <div style="display:grid;gap:8px"><div class="eyebrow">Mini-certification · ${esc(frDate(rec.d))}</div><h2>Niveau estimé : ${esc(c.lvl)}</h2>
+      <p class="muted" style="margin:0">Estimation indicative, non officielle, calculée sur ${T ? T.qs.length : 37} questions réparties de A2 à C2. Refaites-la toutes les 3 à 4 semaines pour mesurer vos progrès.</p>
+      <div class="actions"><button class="btn primary" data-corr="${rec.id}">Toute la correction</button><button class="btn" data-cert="1">${ICON.redo}Refaire une mini-certification</button><a class="btn" href="#niveau">Mes progrès</a></div></div>
+    </section>
+    <section class="panel"><h3>Échelle type TOEIC (indicative)</h3>
+      <div class="scorebox"><div><b>${c.tot}</b><span>sur 990 · écoute + lecture</span></div><div><b>${c.L}</b><span>Écoute, sur 495</span></div><div><b>${c.R}</b><span>Lecture, sur 495</span></div><div><b>${c.sp}</b><span>Oral, sur 200 (auto-évalué)</span></div><div><b>${c.wr}</b><span>Écrit, sur 200 (auto-évalué)</span></div></div>
+      <p class="small muted" style="margin:0">Repères officiels du TOEIC Listening &amp; Reading : B1 à partir de 550, B2 à partir de 785, C1 à partir de 945. Ici, l'écoute compte vos réponses d'écoute (75 %) et de dictée (25 %), la lecture vos réponses de lecture (60 %) et de vocabulaire-grammaire (40 %).</p></section>
+    <section class="panel"><h3>Par compétence</h3><div class="skills wide">${CERT_SK.filter(([k]) => c.P[k] !== undefined).map(([k, n]) => `<div class="skill"><span>${n}</span><div class="bar ${c.P[k] >= 50 ? "" : "gold"}"><span style="width:${c.P[k]}%"></span></div><span class="v">${c.P[k]} % · ${certLvl(c.P[k])}</span></div>`).join("")}</div>
+      <p class="small muted" style="margin:0">Niveau par compétence : moins de 30 % A2, 30 à 49 % B1, 50 à 69 % B2, 70 à 87 % C1, 88 % et plus C2. Votre niveau dans l'application ne change qu'avec les examens de passage.</p></section>`;
+}
 function viewResult() {
   const rec = T.rec, by = rec.by;
+  if (rec.cert) return viewCertResult(rec);
   const wrong = T.qs.map((q, k) => [q, T.res[k]]).filter(([, r]) => !r || !r.ok);
   let title, sub;
   if (T.kind === "placement") { title = `Votre niveau : ${rec.lvl}`; sub = rec.below ? "Le niveau A2 n'est pas encore validé : les leçons commencent par les bases et montent progressivement." : `${LV_NAME[rec.lvl]}. Les leçons sont maintenant réglées sur ${rec.lvl} et ${nextLvl(rec.lvl)}.`; }
@@ -1492,7 +1651,8 @@ function viewCorrections() {
         const prompt = String(q.prompt).includes("___") ? esc(q.prompt).replace("___", '<span class="blank">&nbsp;</span>') : esc(q.prompt);
         return `<div class="corr ${ok ? "okk" : "ko"}"><span class="lab">Question ${k + 1} · ${esc(SK_NAME[q.sk] || "")} · ${esc(q.lvl || "")}${q.topic && topicById(q.topic) ? " · " + esc(topicById(q.topic).title) : ""}</span>
           <span>${prompt}</span>${q.hint ? `<span class="small muted">Indice : ${esc(q.hint)}</span>` : ""}
-          <span><span class="lab">Votre réponse : </span><span class="yours ${ok ? "ok-t" : "ko-t"}">${esc(qYour(q, r))}</span>${q.sk === "dict" && r && r.score !== undefined ? ` <span class="small muted">(${r.score} %)</span>` : ""}</span>
+          <span><span class="lab">Votre réponse : </span><span class="yours ${ok ? "ok-t" : "ko-t"}">${esc(qYour(q, r))}</span>${(q.sk === "dict" || q.kind === "write") && r && r.score !== undefined ? ` <span class="small muted">(${r.score} %)</span>` : ""}</span>
+          ${q.rid && byId(READ, q.rid) ? `<details><summary class="small">Texte : ${esc(byId(READ, q.rid).title)}</summary><div class="passage">${esc(byId(READ, q.rid).text)}</div></details>` : ""}
           ${ok && !(r && r.near) ? "" : `<span><span class="lab">Bonne réponse : </span><b>${esc(qGood(q))}</b></span>`}
           ${q.sk === "dict" && r && r.typed ? diffHtml(compare(q.text, r.typed)) : ""}
           ${q.reveal && q.sk !== "dict" ? `<span>« ${esc(q.reveal)} »</span>` : ""}${q.tr ? `<span class="small muted">${esc(q.tr)}</span>` : ""}
@@ -1526,10 +1686,12 @@ function viewLevel() {
         : `<p class="muted" style="margin:0">Niveau maximal atteint. Les séries et révisions entretiennent vos acquis.</p><div class="actions"><button class="btn" data-placement="1">Refaire le test de positionnement</button></div>`)
         : `<div class="actions"><button class="btn primary big" data-placement="1">Passer le test de positionnement</button></div>`}
     </section>
+    <section class="panel"><h3>Mini-certification</h3>${(() => { const lc = S.tests.filter((t) => t.kind === "cert").slice(-1)[0]; return lc ? `<p style="margin:0">Dernière : <b>${esc(lc.lvl)}</b> estimé · ${lc.cert.tot}/990 · ${esc(frDate(lc.d, { day: "numeric", month: "long" }))}</p>` : `<p class="muted" style="margin:0">Pas encore passée. Elle donne un niveau estimé par compétence en 35 minutes environ.</p>`; })()}
+      <div class="actions"><button class="btn gold" data-cert="1">Passer la mini-certification</button></div></section>
     <section class="panel"><h3>Compétences</h3><div class="skills">${SK.map((sk) => { const v = skillPct(sk); return `<div class="skill"><span>${SK_NAME[sk]}</span><div class="bar"><span style="width:${v || 0}%"></span></div><span class="v">${v === null ? "–" : v + " %"}</span></div>`; }).join("")}</div>
       <p class="small muted" style="margin:0">Taux de réussite cumulé dans les tests, examens et séries. Dictée et prononciation : score moyen de ressemblance.</p></section>
     <section class="grid2">
-      <div class="panel"><h3>Historique</h3>${exams.length ? `<div class="hist">${exams.map((t) => `<div><span class="d">${esc(frDate(t.d, { day: "numeric", month: "short", year: "2-digit" }))}</span><span>${t.kind === "placement" ? `Positionnement → ${esc(t.lvl)}` : `Examen ${esc(t.target)}`}</span><span class="${t.kind === "placement" || t.pass ? "ok-t" : "ko-t"}">${t.score} %</span></div>`).join("")}</div>` : `<p class="muted" style="margin:0">Vos tests et examens apparaîtront ici.</p>`}
+      <div class="panel"><h3>Historique</h3>${exams.length ? `<div class="hist">${exams.map((t) => `<div><span class="d">${esc(frDate(t.d, { day: "numeric", month: "short", year: "2-digit" }))}</span><span>${t.kind === "placement" ? `Positionnement → ${esc(t.lvl)}` : t.kind === "cert" ? `Mini-certification → ${esc(t.lvl)} · ${t.cert.tot}/990` : `Examen ${esc(t.target)}`}</span><span class="${t.kind === "placement" || t.kind === "cert" || t.pass ? "ok-t" : "ko-t"}">${t.score} %</span></div>`).join("")}</div>` : `<p class="muted" style="margin:0">Vos tests et examens apparaîtront ici.</p>`}
         ${S.levelHist.length ? `<p class="small muted" style="margin:0">Niveau ${esc(S.levelHist[0].lvl)} le ${esc(frDate(S.levelHist[0].d, { day: "numeric", month: "long" }))}${S.levelHist.length > 1 ? `, puis ${S.levelHist.slice(1).map((h) => esc(h.lvl)).join(", ")}` : ""}.</p>` : ""}</div>
       <div class="panel"><h3>Mémoire</h3><div class="boxes">${boxes.map((n, i) => n ? `<span style="width:${(n / total) * 100}%;background:${bcol[i]}" title="${blab[i]} : ${n}"></span>` : "").join("")}</div>
         <div class="legend">${boxes.map((n, i) => `<span><i style="background:${bcol[i]}"></i>${blab[i]} · ${n}</span>`).join("")}</div>
@@ -1605,7 +1767,7 @@ document.addEventListener("click", (ev) => {
   stopAudio(); DLG.id = null; DLG.role = null;
   if (location.hash === "#dialogues") { ev.preventDefault(); render(); window.scrollTo(0, 0); }
 });
-window.addEventListener("hashchange", () => { revShown = false; if (location.hash !== "#corrections") CORR.id = null; stopAudio(); render(); window.scrollTo(0, 0); });
+window.addEventListener("hashchange", () => { revShown = false; if (location.hash !== "#test") recReset(); if (location.hash !== "#corrections") CORR.id = null; stopAudio(); render(); window.scrollTo(0, 0); });
 
 /* ================= Événements ================= */
 app.addEventListener("submit", (ev) => {
@@ -1700,6 +1862,13 @@ app.addEventListener("click", (ev) => {
   if (ds.resume && RESUME) { T = { ...RESUME, plays: 0 }; if (T.res[T.i] && !T.fb) T.i++; location.hash = "#test"; render(); return; }
   if (ds.dropresume) { clearRun(); render(); return; }
   if (ds.backup) { backupFile(); return; }
+  if (ds.cert) { startRun("cert"); return; }
+  if (ds.once && T) { if (T.plays) return; T.plays = 1; b.disabled = true; b.lastChild.textContent = "Écoute en cours…"; speak(T.qs[T.i].say, false, b).then(() => { if (b.isConnected) b.lastChild.textContent = "Déjà écouté"; }); return; }
+  if (ds.recstart) { recStart(Number(ds.recstart) || 45); return; }
+  if (ds.recstop) { recStop(); return; }
+  if (ds.speakdone && T) { if (REC.on) recStop(); T.tmp = { spoke: true }; render(); return; }
+  if (ds.writeok && T) { const v = ($("#writeInput").value || "").trim(); if (nWords(v) < 5) { toast("Écrivez au moins quelques phrases."); return; } T.tmp = { typed: v }; render(); window.scrollTo(0, 0); return; }
+  if (ds.gridok && T) { const bx = [...app.querySelectorAll("[data-gi]")]; const grid = bx.map((x) => (x.checked ? 1 : 0)); const score = Math.round((grid.reduce((a, x) => a + x, 0) / bx.length) * 100); const typed = T.tmp && T.tmp.typed; T.tmp = null; answer({ ok: score >= 60, score, grid, ...(typed ? { typed } : {}) }); return; }
   if (ds.offdl) { downloadAudio(); return; }
   if (ds.opt !== undefined && T && !T.done) { const k = Number(ds.opt); const q = T.qs[T.i]; answer({ ok: k === q.ans, pick: k }); return; }
   if (ds.dictok && T) {
@@ -1780,6 +1949,7 @@ app.addEventListener("change", (ev) => {
   else if (el.id === "optPrimer") { S.prefs.primer = el.checked; save(); }
   else if (el.id === "optLead") { S.prefs.lead = Number(el.value); save(); render(); }
 });
+app.addEventListener("input", (ev) => { if (ev.target.id === "writeInput") { const n = nWords(ev.target.value), el = $("#wcount"); if (el) el.textContent = `${n} mot${n > 1 ? "s" : ""}`; } });
 app.addEventListener("keydown", (ev) => {
   if (ev.target.id === "typeInput" && ev.key === "Enter") { ev.preventDefault(); const b = app.querySelector("[data-typeok]"); if (b) b.click(); }
   if (ev.target.id === "dictInput" && ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const b = app.querySelector("[data-dictok]"); if (b) b.click(); }

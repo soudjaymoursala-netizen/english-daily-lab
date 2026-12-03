@@ -4,7 +4,7 @@ const fs = require("fs"), vm = require("vm"), path = require("path");
 const root = path.join(__dirname, "..");
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["data.js", "data-general.js", "data-dialogues.js", "data-grammar.js"]) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
+for (const f of ["data.js", "data-general.js", "data-dialogues.js", "data-grammar.js", "data-cert.js"]) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
 const W = ctx.window;
 // Doit rester identique à audioKey() dans index.html.
 const norm = (t) => String(t).trim().replace(/\s+/g, " ");
@@ -25,6 +25,8 @@ const irregSay = (v) => `${v[0]}, ${v[1].replace(/\s*\/\s*/g, ", ").replace(/\s*
 (W.EN_IRREG || []).forEach((v) => add("m", irregSay(v)));
 (W.EN_GRAM_TOPICS || []).forEach((t) => t.ex.forEach(([en]) => add("m", en)));
 for (const dl of W.EN_DIALOGUES || []) dl.lines.forEach(([who, en]) => add(who === "A" ? "a" : "m", en));
+(W.EN_QR || []).forEach((x) => add("m", x[0]));
+(W.EN_SPEAK || []).forEach((t) => { add("m", t.text); add("m", t.model); });
 const res = [];
 for (const v of ["m", "a"]) for (const [k, text] of out[v]) res.push({ v, k, text });
 process.stdout.write(JSON.stringify(res));
