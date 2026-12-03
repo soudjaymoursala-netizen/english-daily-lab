@@ -3,7 +3,7 @@
    L'audio : seulement si « Audio hors ligne » est activé dans Profil (adresse avec off=1) ;
    le fichier est alors gardé et servi par morceaux (réponses 206), comme l'attend Safari. */
 const V = "__BUILD__", SHELL = "edl-shell-" + V, AUDIO = "edl-audio-v1";
-const CORE = ["./", "index.html", "data.js", "data-general.js", "data-dialogues.js", "data-grammar.js", "data-cert.js", "audio/manifest.js", "manifest.json", "icon-192.png"];
+const CORE = ["./", "index.html", "data.js", "data-general.js", "data-dialogues.js", "data-grammar.js", "data-cert.js", "data-num.js", "audio/manifest.js", "manifest.json", "icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(CORE)).catch(() => {}).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("edl-shell-") && k !== SHELL).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

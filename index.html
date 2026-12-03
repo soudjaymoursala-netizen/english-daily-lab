@@ -372,6 +372,7 @@ textarea { resize: vertical; min-height: 84px; }
 <script src="data-dialogues.js"></script>
 <script src="data-grammar.js"></script>
 <script src="data-cert.js"></script>
+<script src="data-num.js"></script>
 <script src="audio/manifest.js"></script>
 <script>
 (() => {
@@ -507,7 +508,7 @@ function markPlaying(btn, on) { if (playingBtn && playingBtn !== btn) playingBtn
 /* ---------- Fichiers audio enregistrés (MP3) ----------
    Générés à l'avance par GitHub (voix libres Piper) : ils marchent sur iPhone, même en mode silencieux,
    là où la voix du navigateur échoue souvent. Si un fichier manque, on repasse sur la voix du navigateur. */
-const AUD = window.EN_AUDIO ? { ver: window.EN_AUDIO.ver, m: new Set(window.EN_AUDIO.m), a: new Set(window.EN_AUDIO.a) } : null;
+const AUD = window.EN_AUDIO ? { ver: window.EN_AUDIO.ver, m: new Set(window.EN_AUDIO.m), a: new Set(window.EN_AUDIO.a), b: new Set(window.EN_AUDIO.b || []) } : null;
 function audioKey(t) {
   const s = String(t).trim().replace(/\s+/g, " "); let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
@@ -518,6 +519,7 @@ function audioSrc(text, v = "m") {
   if (!useFiles()) return null;
   const k = audioKey(text);
   const off = S.prefs.offAudio && navigator.serviceWorker && navigator.serviceWorker.controller ? "&off=1" : "";
+  if (v === "m" && S.prefs.accent === "en-GB" && AUD.b.has(k)) return `audio/b/${k}.mp3?v=${AUD.ver}${off}`;
   if (AUD[v] && AUD[v].has(k)) return `audio/${v}/${k}.mp3?v=${AUD.ver}${off}`;
   if (v !== "m" && AUD.m.has(k)) return `audio/m/${k}.mp3?v=${AUD.ver}${off}`;
   return null;
@@ -634,9 +636,9 @@ function startListening(btn, onPartial, onDone) {
 
 /* ---------- Enregistrement de la voix (marche aussi dans l'app iPhone, sans reconnaissance vocale) ---------- */
 const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
-const REC = { on: false, url: null, qi: -1, mr: null, stream: null, chunks: [], t0: 0, tm: null, max: 45, discard: false };
-function recStart(max) {
-  stopAudio();
+const REC = { key: "", on: false, url: null, qi: -1, mr: null, stream: null, chunks: [], t0: 0, tm: null, max: 45, discard: false };
+function recStart(max, key) {
+  stopAudio(); REC.key = key || (T ? "t" + T.i : "");
   navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => {
     REC.stream = st; REC.chunks = []; REC.discard = false;
     const mr = new MediaRecorder(st); REC.mr = mr;
@@ -646,7 +648,8 @@ function recStart(max) {
       if (REC.discard) { REC.discard = false; return; }
       if (REC.url) URL.revokeObjectURL(REC.url);
       REC.url = URL.createObjectURL(new Blob(REC.chunks, { type: mr.mimeType || "audio/mp4" }));
-      REC.qi = T ? T.i : -1; render();
+      REC.qi = REC.key; if (REC.key.startsWith("p")) { S.pronDay = dkey(); addSkill("pron", 70); bump(); save(); }
+      render();
     };
     mr.start(); REC.on = true; REC.t0 = Date.now(); REC.max = max; render();
     REC.tm = setInterval(() => { const sec = Math.floor((Date.now() - REC.t0) / 1000); const el = $("#recTime"); if (el) el.textContent = sec; if (sec >= REC.max) recStop(); }, 250);
@@ -658,10 +661,10 @@ function recStop(discard) {
   if (discard && REC.stream) REC.stream.getTracks().forEach((t) => t.stop());
 }
 function recReset() { if (REC.on) recStop(true); if (REC.url) URL.revokeObjectURL(REC.url); REC.url = null; REC.qi = -1; }
-function recHtml(max) {
+function recHtml(max, key, label = "Enregistrer ma réponse") {
   if (!canRecord()) return `<div class="notice warn">L'enregistrement n'est pas disponible ici. Parlez à voix haute, puis comparez avec le modèle.</div>`;
-  const mine = REC.url && T && REC.qi === T.i;
-  return `<div class="recrow">${REC.on ? `<button class="btn mic live big" data-recstop="1">■ Arrêter · <span id="recTime">0</span> s / ${max} s</button>` : `<button class="btn mic big" data-recstart="${max}">${ICON.mic}${mine ? "Réenregistrer" : "Enregistrer ma réponse"}</button>`}
+  const mine = REC.url && REC.qi === key;
+  return `<div class="recrow">${REC.on ? `<button class="btn mic live big" data-recstop="1">■ Arrêter · <span id="recTime">0</span> s / ${max} s</button>` : `<button class="btn mic big" data-recstart="${max}" data-reckey="${esc(key)}">${ICON.mic}${mine ? "Réenregistrer" : label}</button>`}
     ${mine && !REC.on ? `<span class="small muted">Réécoutez-vous :</span><audio controls playsinline src="${REC.url}"></audio>` : ""}</div>`;
 }
 const WGRID = ["J'ai couvert tous les points demandés", "Ouverture et formule de fin adaptées (ou introduction et conclusion)", "Phrases correctes : temps, accords, ordre des mots", "Vocabulaire précis, sans mot français", "Longueur respectée et ton adapté"];
@@ -682,9 +685,9 @@ function speakBody(q, r) {
   let h = `<div class="small muted">Préparez-vous ${t.prep} secondes, puis parlez ${t.time} secondes au maximum.</div><div class="passage">${esc(t.text)}</div>`;
   if (t.kind !== "read" && canSpeak()) h += `<div class="actions">${audioBtns(t.text, "Écouter la question")}</div>`;
   const graded = !!r, model = t.model || t.text;
-  if (!graded) h += recHtml(t.time);
-  else if (REC.url && REC.qi === T.i) h += `<audio controls playsinline src="${REC.url}" style="width:100%"></audio>`;
-  if (!graded && !(T.tmp && T.tmp.spoke)) return h + `<div class="actions"><button class="btn ${REC.url && REC.qi === T.i ? "primary" : ""}" data-speakdone="1">J'ai parlé : voir le modèle</button></div>`;
+  if (!graded) h += recHtml(t.time, "t" + T.i);
+  else if (REC.url && REC.qi === "t" + T.i) h += `<audio controls playsinline src="${REC.url}" style="width:100%"></audio>`;
+  if (!graded && !(T.tmp && T.tmp.spoke)) return h + `<div class="actions"><button class="btn ${REC.url && REC.qi === "t" + T.i ? "primary" : ""}" data-speakdone="1">J'ai parlé : voir le modèle</button></div>`;
   h += `<div class="result"><b>${t.kind === "read" ? "Écoutez le modèle et comparez" : "Exemple de bonne réponse"}</b>${t.kind === "read" ? "" : `<div class="passage">${esc(model)}</div>`}${canSpeak() ? `<div class="actions">${audioBtns(model, "Écouter le modèle")}</div>` : ""}</div>`;
   return h + (graded ? `<div class="score">Auto-évaluation : ${r.score} %</div>` : gridHtml(t.kind === "read" ? SGRID.read : SGRID.other));
 }
@@ -829,7 +832,14 @@ function alts(x) {
   String(x).split("/").forEach((p) => { const m = p.match(/\(([^)]*)\)/); if (m) out.push(m[1].replace(/^.*:\s*/, "").trim()); const b = p.replace(/\([^)]*\)/g, "").trim(); if (b) out.push(b); });
   return out;
 }
+// Nombres, dates, références : comparaison exacte, en ignorant espaces, ponctuation et unités.
+function exactCheck(q, v) {
+  const n = (x, letters) => String(x).toLowerCase().replace(/[–—]/g, "-").replace(/(\d)(st|nd|rd|th)\b/g, "$1").replace(/(\d)\.(\d{3})(?!\d)/g, "$1$2").replace(/(\d),(\d{1,2})(?!\d)/g, "$1.$2").replace(letters ? /[^a-z0-9.:]/g : /[^0-9.:]/g, "").replace(/\.$/, "");
+  const ok = q.accept.some((a) => { const L = /[a-z]/i.test(a); return n(a, L) === n(v, L) && n(v, L) !== ""; });
+  return { ok, typed: v, score: ok ? 100 : 0 };
+}
 function typeCheck(q, v) {
+  if (q.exact) return exactCheck(q, v);
   const g = normA(v), flat = (x) => String(x).toLowerCase().replace(/[’‘'`]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
   const acc = q.accept.flatMap(alts).filter(Boolean);
   if (acc.some((a) => normA(a) === g || flat(a) === flat(v))) return { ok: true, typed: v };
@@ -915,6 +925,7 @@ function buildPractice(mode, src, opts = {}) {
   if (mode === "read") { const r1 = fresh(READ, null), r2 = fresh(READ.filter((r) => r !== r1), null); return [...readQs(r1), ...(r2 ? readQs(r2) : [])]; }
   if (mode === "qr") { const up = src === "all" ? "C2" : nextLvl(curLevel()); return shuffle(QR.filter((x) => lvIdx(x[3]) <= lvIdx(up))).slice(0, 10).map(qrQ); }
   if (mode === "write") return [writeQ(fresh(WRITE, null))];
+  if (mode === "num") { const up = src === "all" ? "C2" : nextLvl(curLevel()); return shuffle(NUMS.filter((x) => lvIdx(x[3]) <= lvIdx(up))).slice(0, 10).map(numQ); }
   if (mode === "speak") return ["read", "answer", "opinion"].map((k) => speakQ(fresh(SPEAK.filter((t) => t.kind === k), null)));
   if (mode === "errors") return errorQs(10);
   if (mode === "redo") return (opts.qs || []).map(reshuffle);
@@ -966,6 +977,8 @@ function spread(arr, n, lv) {
   while (out.length < n && ks.some((L) => g[L].length)) for (const L of ks) if (g[L].length && out.length < n) out.push(g[L].pop());
   return out;
 }
+const NUMS = window.EN_NUM || [];
+const numQ = (x) => typeQ({ sk: "listen", lvl: x[3], mode: "num", exact: true, prompt: `Écoutez et écrivez ${x[2]}, en chiffres.`, say: x[0], audioOnly: true, accept: x[1], reveal: x[0] });
 const CERT_PARTS = ["Vocabulaire et grammaire", "Écoute", "Dictée", "Lecture", "Écriture", "Expression orale"];
 function buildCert() {
   const items = shuffle(itemsOf((x) => x.dom === "gen" || S.prefs.domains.includes(x.dom)));
@@ -974,7 +987,8 @@ function buildCert() {
   const used = new Set(vg.map((q) => q.item));
   const rest = items.filter((x) => !used.has(x.id) && sentence(x));
   const lis = [...spread(rest.slice(0, 200), 6, (x) => x.lvl).map(listenQ), ...spread(QR, 6, (x) => x[3]).map(qrQ)].map((q) => ({ ...q, once: true }));
-  const dct = spread((rest.length > 230 ? rest.slice(200) : rest).filter((x) => sentence(x).split(" ").length <= 16), 3, (x) => x.lvl).map(dictQ);
+  const dct0 = spread((rest.length > 230 ? rest.slice(200) : rest).filter((x) => sentence(x).split(" ").length <= 16), 3, (x) => x.lvl).map(dictQ);
+  const dct = NUMS.length ? [...dct0.slice(0, 2), { ...numQ(pick(NUMS.filter((x) => x[3] !== "B1"))), sk: "dict" }] : dct0;
   const lo = READ.filter((r) => lvIdx(r.lvl) <= lvIdx("B2")), hi = READ.filter((r) => lvIdx(r.lvl) >= lvIdx("B2"));
   const r1 = fresh(lo, null) || READ[0], r2 = fresh(hi.filter((r) => r !== r1), null) || READ[1];
   const sp = ["read", "answer", "opinion"].map((k) => speakQ(fresh(SPEAK.filter((t) => t.kind === k), null)));
@@ -997,7 +1011,7 @@ function certScore(qs, res) {
   return { P, L, R, tot: L + R, sp: Math.round((P.speak || 0) * 2), wr: Math.round((P.write || 0) * 2), lvl: toeicLvl(L + R) };
 }
 const CERT_SK = [["vg", "Vocabulaire et grammaire"], ["listen", "Écoute"], ["dict", "Dictée"], ["read", "Lecture"], ["write", "Écriture"], ["speak", "Expression orale"]];
-const MODE_NAME = { read: "Lecture", qr: "Question-réponse (écoute)", write: "Écriture", speak: "Tâches orales", listen: "Compréhension orale", vocab: "Vocabulaire", grammar: "Grammaire", dict: "Dictée", mix: "Mélange complet", smart: "Série personnalisée", errors: "Mes erreurs", redo: "Questions ratées", topic: "Fiche de grammaire", irreg: "Verbes irréguliers", prod: "Écrire le mot", cloze: "Phrases à compléter", expr: "Expressions à compléter", conj: "Conjugaison" };
+const MODE_NAME = { num: "Dictée de nombres", read: "Lecture", qr: "Question-réponse (écoute)", write: "Écriture", speak: "Tâches orales", listen: "Compréhension orale", vocab: "Vocabulaire", grammar: "Grammaire", dict: "Dictée", mix: "Mélange complet", smart: "Série personnalisée", errors: "Mes erreurs", redo: "Questions ratées", topic: "Fiche de grammaire", irreg: "Verbes irréguliers", prod: "Écrire le mot", cloze: "Phrases à compléter", expr: "Expressions à compléter", conj: "Conjugaison" };
 
 /* ---------- Carnet d'erreurs et suivi des points faibles ---------- */
 const errKey = (q) => [q.sk, q.mode || "", q.item || "", q.topic || "", q.prompt].join("|");
@@ -1403,7 +1417,7 @@ function viewPractice() {
       ${card("🎧", "Écoute", sv("listen"), "Comprendre sans le texte : phrases isolées puis conversations complètes.", b("listen", "Phrases entendues", 1) + b("qr", "Question-réponse") + `<a class="btn" href="#dialogues">Dialogues</a>`)}
       ${card("📄", "Lecture", sv("read"), "E-mails, notes, procédures et articles, avec questions de compréhension comme au TOEIC.", b("read", "Deux documents", 1))}
       ${card("📝", "Écriture", sv("write"), "Un e-mail ou un avis argumenté, puis comparaison avec un modèle et grille d'auto-évaluation.", b("write", "Une tâche d'écriture", 1))}
-      ${card("✍️", "Dictée", sv("dict"), "Écrire ce que vous entendez, corrigé mot à mot. Entraîne l'oreille et l'orthographe.", b("dict", "Dictée de phrases", 1))}
+      ${card("✍️", "Dictée", sv("dict"), "Écrire ce que vous entendez, corrigé mot à mot. Entraîne l'oreille et l'orthographe.", b("dict", "Dictée de phrases", 1) + b("num", "Nombres, dates, références"))}
       ${card("🧩", "Grammaire &amp; conjugaison", sv("grammar"), "Règles en contexte, temps à conjuguer et verbes irréguliers.", b("grammar", "Grammaire", 1) + b("conj", "Conjugaison") + `<a class="btn" href="#grammaire">Fiches de cours</a>`)}
       ${card("🗣️", "Expression orale", sv("pron"), "Lire à voix haute, répondre à une question, donner son avis : vous vous enregistrez, vous réécoutez, vous comparez avec le modèle.", b("speak", "Tâches orales", 1) + `<a class="btn" href="#prononciation">Shadowing</a><a class="btn" href="#dialogues">Jeu de rôle</a>`)}
       <div class="skcard"><h3>Dernières séries</h3>${recent.length ? `<div class="hist">${recent.map((t) => `<div><span class="d">${esc(frDate(t.d, { day: "numeric", month: "short" }))}</span><span>${esc(MODE_NAME[t.mode] || "Série")}</span><span class="${t.score >= 70 ? "ok-t" : "ko-t"}">${t.score} %</span></div>`).join("")}</div>` : `<p>Vos scores apparaîtront ici.</p>`}</div>
@@ -1592,7 +1606,7 @@ function viewPron() {
   if (!pron) newPron();
   const it = pron.it, avg = skillPct("pron");
   return `<section class="head"><div><h2>Prononciation</h2><p>Shadowing : écoutez, répétez immédiatement en imitant le rythme et l'accent tonique, puis comparez. La reconnaissance vocale vérifie que vous êtes compris.</p></div></section>
-    ${canListen() ? "" : `<div class="notice warn">La reconnaissance vocale n'est pas disponible ici. Écoutez et répétez à voix haute : le shadowing fonctionne aussi sans vérification. Dans Chrome ou Edge, le micro est disponible.</div>`}
+    ${canListen() ? "" : `<div class="notice">Sur iPhone, la vérification automatique n'existe pas dans l'app : enregistrez-vous, réécoutez-vous juste après le modèle, et corrigez ce qui sonne différent. C'est la méthode la plus efficace.</div>`}
     <div class="card">
       <div class="meta"><span class="l"><span class="chip">${esc(DOM[it.dom].short)}</span><span class="chip lv">${esc(it.lvl)}</span></span><span>Score moyen ${avg === null ? "–" : avg + " %"} · ${S.sk.pron[1]} essais</span></div>
       <div class="term ${pron.text === it.en && it.t === "w" ? "" : "expr"}">${esc(pron.text)}</div>
@@ -1601,6 +1615,8 @@ function viewPron() {
       ${it.t === "e" && it.fast ? `<div class="fast">À l'oral : ${esc(it.fast)}</div>` : ""}
       <div class="actions">${audioBtns(pron.text)}${canListen() ? `<button class="btn mic primary" data-mic="${esc(pron.text)}">${ICON.mic}Parler</button>` : ""}<button class="btn" data-nextpron="1">Suivant</button></div>
       <div class="mic-out" hidden></div>
+      ${canRecord() ? recHtml(15, "p" + audioKey(pron.text), "M'enregistrer") : ""}
+      ${REC.url && REC.qi === "p" + audioKey(pron.text) ? `<div class="actions"><button class="btn primary" data-prondone="1">${ICON.check}C'est bon, phrase suivante</button></div>` : !canListen() && !canRecord() ? `<div class="actions"><button class="btn primary" data-prondone="1">${ICON.check}J'ai répété 3 fois</button></div>` : ""}
     </div>
     <div class="panel"><h3>Les pièges classiques pour un francophone</h3>
       <ul class="muted" style="margin:0;padding-left:18px;display:grid;gap:5px">
@@ -1727,9 +1743,9 @@ function viewProfile() {
         <span class="small muted">L'anglais général est toujours inclus. Les changements s'appliquent aux prochaines cartes.</span></div>
     </section>
     <section class="panel form"><h3>Audio</h3>
-      ${AUD ? `<div class="row"><label class="lbl" for="optEngine">Source audio</label><select id="optEngine"><option value="auto" ${S.prefs.engine !== "browser" ? "selected" : ""}>Voix enregistrées (recommandé, marche aussi sur iPhone)</option><option value="browser" ${S.prefs.engine === "browser" ? "selected" : ""}>Voix du navigateur</option></select><span class="small muted">Les voix enregistrées sont américaines. L’accent et la voix ci-dessous concernent la voix du navigateur.</span></div>` : ""}
+      ${AUD ? `<div class="row"><label class="lbl" for="optEngine">Source audio</label><select id="optEngine"><option value="auto" ${S.prefs.engine !== "browser" ? "selected" : ""}>Voix enregistrées (recommandé, marche aussi sur iPhone)</option><option value="browser" ${S.prefs.engine === "browser" ? "selected" : ""}>Voix du navigateur</option></select><span class="small muted">Voix enregistrées : américaine, ou britannique si vous choisissez l'accent britannique ci-dessous (dialogues : deuxième voix américaine).</span></div>` : ""}
       <div class="row"><label class="lbl" for="optVoice">Voix principale</label><select id="optVoice"><option value="">Automatique (${S.prefs.accent === "en-GB" ? "britannique" : "américaine"})</option>${voices.map((v) => `<option value="${esc(v.name)}" ${S.prefs.voiceName === v.name ? "selected" : ""}>${esc(v.name)} · ${esc(v.lang)}</option>`).join("")}</select><span class="small muted">Les voix « Natural », « Online » ou « Google » sont les plus naturelles (Edge et Chrome). Les dialogues utilisent automatiquement une deuxième voix.</span></div>
-      <div class="row"><label class="lbl" for="optAccent">Accent (voix du navigateur et reconnaissance vocale)</label><select id="optAccent"><option value="en-US" ${S.prefs.accent === "en-US" ? "selected" : ""}>Américain</option><option value="en-GB" ${S.prefs.accent === "en-GB" ? "selected" : ""}>Britannique</option></select></div>
+      <div class="row"><label class="lbl" for="optAccent">Accent</label><select id="optAccent"><option value="en-US" ${S.prefs.accent === "en-US" ? "selected" : ""}>Américain</option><option value="en-GB" ${S.prefs.accent === "en-GB" ? "selected" : ""}>Britannique</option></select></div>
       <div class="row"><label class="lbl" for="optRate">Vitesse normale : ${Number(S.prefs.rate).toFixed(2)}×</label><input type="range" id="optRate" min="0.7" max="1.3" step="0.05" value="${S.prefs.rate}" style="accent-color:var(--accent)"></div>
       <div class="row"><label class="switch"><input type="checkbox" id="optAutoplay" ${S.prefs.autoplay !== false ? "checked" : ""}> Lecture automatique : le son des questions d'écoute et de dictée démarre dès « Question suivante »</label></div>
       <div class="row"><label class="switch"><input type="checkbox" id="optPrimer" ${S.prefs.primer ? "checked" : ""}> Amorce audio : petite pause avant chaque phrase pour ne pas couper le début</label></div>
@@ -1864,7 +1880,8 @@ app.addEventListener("click", (ev) => {
   if (ds.backup) { backupFile(); return; }
   if (ds.cert) { startRun("cert"); return; }
   if (ds.once && T) { if (T.plays) return; T.plays = 1; b.disabled = true; b.lastChild.textContent = "Écoute en cours…"; speak(T.qs[T.i].say, false, b).then(() => { if (b.isConnected) b.lastChild.textContent = "Déjà écouté"; }); return; }
-  if (ds.recstart) { recStart(Number(ds.recstart) || 45); return; }
+  if (ds.recstart) { recStart(Number(ds.recstart) || 45, ds.reckey); return; }
+  if (ds.prondone) { S.pronDay = dkey(); bump(); save(); newPron(); recReset(); render(); toast("Bien. Phrase suivante."); return; }
   if (ds.recstop) { recStop(); return; }
   if (ds.speakdone && T) { if (REC.on) recStop(); T.tmp = { spoke: true }; render(); return; }
   if (ds.writeok && T) { const v = ($("#writeInput").value || "").trim(); if (nWords(v) < 5) { toast("Écrivez au moins quelques phrases."); return; } T.tmp = { typed: v }; render(); window.scrollTo(0, 0); return; }
@@ -1878,7 +1895,7 @@ app.addEventListener("click", (ev) => {
     answer({ ok: cmp.score >= 80, score: cmp.score, cmp, typed: v }); return;
   }
   if (ds.next && T) { nextQ(); return; }
-  if (ds.nextpron) { newPron(); render(); return; }
+  if (ds.nextpron) { newPron(); recReset(); render(); return; }
   if (b.id === "btnExport") {
     const txt = JSON.stringify({ state: S, custom: CUSTOM });
     const done = () => toast("Sauvegarde copiée. Collez-la dans une note pour la garder.");
@@ -1903,7 +1920,7 @@ let offDl = null;
 function downloadAudio() {
   if (!AUD || offDl) return;
   if (!(navigator.serviceWorker && navigator.serviceWorker.controller)) { toast("Hors ligne indisponible ici : ouvrez l'application depuis l'écran d'accueil, puis réessayez."); return; }
-  const list = [...[...AUD.m].map((k) => `audio/m/${k}.mp3?v=${AUD.ver}&off=1`), ...[...AUD.a].map((k) => `audio/a/${k}.mp3?v=${AUD.ver}&off=1`)];
+  const list = [...[...(S.prefs.accent === "en-GB" && AUD.b.size ? AUD.b : AUD.m)].map((k) => `audio/${S.prefs.accent === "en-GB" && AUD.b.size ? "b" : "m"}/${k}.mp3?v=${AUD.ver}&off=1`), ...[...AUD.a].map((k) => `audio/a/${k}.mp3?v=${AUD.ver}&off=1`)];
   offDl = { n: 0, tot: list.length, fail: 0 };
   let i = 0;
   const upd = () => { const el = $("#offProg"); if (el) el.textContent = `${offDl.n}/${offDl.tot} fichiers${offDl.fail ? ` · ${offDl.fail} échecs` : ""}`; };

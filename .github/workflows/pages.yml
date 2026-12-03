@@ -35,7 +35,7 @@ jobs:
         run: |
           pip install -q piper-tts lameenc
           mkdir -p models
-          python -m piper.download_voices --data-dir models en_US-lessac-medium en_US-ryan-medium
+          python -m piper.download_voices --data-dir models en_US-lessac-medium en_US-ryan-medium en_GB-jenny_dioco-medium
           node tools/audio-texts.js > texts.json
           python tools/build-audio.py texts.json models
       - name: Numéro de version (mise à jour automatique de l'app)
