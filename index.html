@@ -449,15 +449,15 @@ const SK = ["vocab", "grammar", "conj", "listen", "dict", "read", "write", "spea
 const SCORE_SK = new Set(["dict", "pron", "write", "speak"]);
 const defaultState = () => ({
   v: 2, upd: 0, start: dkey(), profile: null, level: null, levelHist: [], tests: [],
-  prefs: { domains: PRO.slice(), genShare: 0.5, daily: 10, engine: "auto", accent: "en-US", rate: 1, audioFirst: true, voiceName: "", lead: 250, primer: true },
-  dlg: {}, days: {}, srs: {}, act: {}, sk: { vocab: [0, 0], grammar: [0, 0], conj: [0, 0], listen: [0, 0], dict: [0, 0], read: [0, 0], write: [0, 0], speak: [0, 0], pron: [0, 0] }, gt: {}, err: {}, seenT: {}
+  prefs: { weekGoal: 5, domains: PRO.slice(), genShare: 0.5, daily: 10, engine: "auto", accent: "en-US", rate: 1, audioFirst: true, voiceName: "", lead: 250, primer: true },
+  dlg: {}, days: {}, srs: {}, act: {}, sk: { vocab: [0, 0], grammar: [0, 0], conj: [0, 0], listen: [0, 0], dict: [0, 0], read: [0, 0], write: [0, 0], speak: [0, 0], pron: [0, 0] }, gt: {}, err: {}, seenT: {}, min: {}, gtr: {}
 });
 let S = defaultState();
 let CUSTOM = [];
 function mergeState(x) {
   const d = defaultState();
   if (!x || typeof x !== "object") return d;
-  const s = { ...d, ...x, prefs: { ...d.prefs, ...(x.prefs || {}) }, sk: { ...d.sk, ...(x.sk || {}) }, days: x.days || {}, srs: x.srs || {}, act: x.act || {}, tests: x.tests || [], levelHist: x.levelHist || [], dlg: x.dlg || {}, gt: x.gt || {}, err: x.err || {} };
+  const s = { ...d, ...x, prefs: { ...d.prefs, ...(x.prefs || {}) }, sk: { ...d.sk, ...(x.sk || {}) }, days: x.days || {}, srs: x.srs || {}, act: x.act || {}, tests: x.tests || [], levelHist: x.levelHist || [], dlg: x.dlg || {}, gt: x.gt || {}, err: x.err || {}, seenT: x.seenT || {}, min: x.min || {}, gtr: x.gtr || {} };
   s.prefs.domains = (s.prefs.domains || []).filter((k) => PRO.includes(k));
   if (x.stats && !x.sk) { // migration v1
     s.sk.dict = [x.stats.dictSum || 0, x.stats.dictN || 0];
@@ -484,7 +484,13 @@ function save() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
 }
 function saveCustom() { try { localStorage.setItem(LS_CUSTOM, JSON.stringify(CUSTOM)); } catch (e) {} }
-function bump(n = 1) { const k = dkey(); S.act[k] = (S.act[k] || 0) + n; }
+let lastAct = 0;
+function bump(n = 1) {
+  const k = dkey(), now = Date.now(); S.act[k] = (S.act[k] || 0) + n;
+  // Minutes d'étude : temps entre deux actions, plafonné à 2 minutes (pauses non comptées).
+  if (lastAct && now - lastAct < 120000) S.min[k] = Math.round(((S.min[k] || 0) + (now - lastAct) / 60000) * 10) / 10;
+  lastAct = now;
+}
 function addSkill(sk, ok, n = 1) { const a = S.sk[sk] || [0, 0]; a[0] += ok; a[1] += n; S.sk[sk] = a; }
 const skillPct = (sk) => { const a = S.sk[sk] || [0, 0]; return a[1] ? Math.round(SCORE_SK.has(sk) ? a[0] / a[1] : (a[0] / a[1]) * 100) : null; };
 const curLevel = () => S.level || "B1";
@@ -791,6 +797,58 @@ function readiness(lvl) { // part des cartes de ce niveau déjà apprises
   if (!all.length) return 0;
   return pct(all.filter((x) => isLearned(x.id)).length, all.length);
 }
+/* ---------- Motivation : semaine, bilan, estimation du temps restant ---------- */
+const weekStart = (k = dkey()) => { const [y, m, d] = k.split("-").map(Number); const wd = (new Date(y, m - 1, d).getDay() + 6) % 7; return addDays(k, -wd); };
+const weekDays = (start) => [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(start, i));
+function weekStats(start) {
+  const days = weekDays(start), inW = (k) => k >= days[0] && k <= days[6];
+  const tests = S.tests.filter((t) => inW(t.d));
+  const pr = tests.filter((t) => t.kind === "practice");
+  return {
+    days: days.filter((k) => S.act[k]).length,
+    min: Math.round(days.reduce((a, k) => a + (S.min[k] || 0), 0)),
+    cards: Object.values(S.srs).filter((r) => r.a && inW(r.a)).length,
+    series: pr.length, avg: pr.length ? Math.round(pr.reduce((a, t) => a + t.score, 0) / pr.length) : null,
+    exams: tests.filter((t) => t.kind !== "practice").length,
+    dlg: Object.values(S.dlg).filter((x) => x.d && inW(x.d)).length
+  };
+}
+function levelEta() { // au rythme des 14 derniers jours, combien de semaines pour apprendre 50 % des cartes du niveau suivant
+  const nx = nextLvl(curLevel()); if (S.level === "C2") return null;
+  const all = itemsOf((x) => x.lvl === nx && (x.dom === "gen" || S.prefs.domains.includes(x.dom)));
+  const need = Math.ceil(all.length * 0.5) - all.filter((x) => isLearned(x.id)).length;
+  if (need <= 0) return { nx, weeks: 0 };
+  const from = addDays(dkey(), -13);
+  const rate = Object.values(S.srs).filter((r) => r.a && r.a >= from).length / 14; // cartes par jour, tous niveaux
+  const share = Math.max(0.25, all.length / Math.max(1, itemsOf((x) => lvIdx(x.lvl) >= lvIdx(curLevel()) && (x.dom === "gen" || S.prefs.domains.includes(x.dom))).length));
+  if (rate < 0.2) return { nx, weeks: null, need };
+  return { nx, weeks: Math.max(1, Math.ceil(need / (rate * share) / 7)), need };
+}
+const etaText = (e) => !e ? "" : e.weeks === 0 ? `Vous avez appris assez de cartes ${e.nx} : passez l'examen ${e.nx}.` : e.weeks === null ? `Apprenez quelques cartes par jour pour obtenir une estimation du temps jusqu'à l'examen ${e.nx}.` : `Au rythme des deux dernières semaines, examen ${e.nx} conseillé dans environ ${e.weeks} semaine${e.weeks > 1 ? "s" : ""}.`;
+function weekReport(start, title) {
+  const w = weekStats(start), prev = weekStats(addDays(start, -7)), g = Number(S.prefs.weekGoal) || 5;
+  const diff = (a, b) => (b === null || a === null || a === b ? "" : `<span class="small ${a > b ? "ok-t" : "ko-t"}"> ${a > b ? "▲" : "▼"} ${Math.abs(a - b)}</span>`);
+  return `<div class="scorebox">
+    <div><b>${w.days}/${g}</b><span>jours d'étude (objectif)</span></div>
+    <div><b>${w.min}</b><span>minutes${diff(w.min, prev.min)}</span></div>
+    <div><b>${w.cards}</b><span>cartes apprises${diff(w.cards, prev.cards)}</span></div>
+    <div><b>${w.series}</b><span>séries${w.avg !== null ? ` · ${w.avg} % en moyenne` : ""}</span></div>
+    <div><b>${w.dlg}</b><span>dialogues</span></div>
+  </div>`;
+}
+// Révision espacée des fiches de grammaire
+const gramDue = () => TOPICS.filter((t) => S.gtr[t.id] && S.gtr[t.id].d <= dkey());
+function gramSchedule(qs, res) {
+  const by = {};
+  qs.forEach((q, k) => { if (q.topic) { by[q.topic] = by[q.topic] || [0, 0]; by[q.topic][0] += res[k] && res[k].ok ? 1 : 0; by[q.topic][1]++; } });
+  for (const [id, [ok, n]] of Object.entries(by)) {
+    if (n < 2) continue;
+    const r = S.gtr[id] || { b: 0, d: dkey() };
+    if (ok / n >= 0.8) r.b = Math.min(8, r.b + 1); else r.b = 1;
+    r.d = addDays(dkey(), INTERVALS[r.b] || 1);
+    S.gtr[id] = r;
+  }
+}
 function updateHeader() {
   const due = dueList().length;
   $("#mStreak").textContent = streak();
@@ -1067,7 +1125,8 @@ function buildSmart() {
   qs.push(...errorQs(4));
   qs.push(...skillQs(w.weakSkill.k, 4));
   if (w.weakSkill.k !== "listen") qs.push(...skillQs("listen", 2));
-  const t = (w.weakTopic || w.newTopic || {}).t;
+  const due = gramDue()[0];
+  const t = due || (w.weakTopic || w.newTopic || {}).t;
   if (t) qs.push(...shuffle([...t.q.map((g) => topicQ(g, t)), ...t.cj.map((c) => conjQ(c, t))]).slice(0, 3));
   if (qs.length < 12) qs.push(...skillQs("vocab", 12 - qs.length));
   return shuffle(qs).slice(0, 14);
@@ -1076,7 +1135,9 @@ function smartReason() {
   const w = weakness(), parts = [];
   if (w.errors) parts.push(`${w.errors} erreur${w.errors > 1 ? "s" : ""} à corriger`);
   parts.push(w.weakSkill.v === null ? "compréhension orale (votre priorité)" : `${SK_NAME[w.weakSkill.k].toLowerCase()} (${w.weakSkill.v} %)`);
-  if (w.weakTopic) parts.push(`${w.weakTopic.t.title.toLowerCase()} (${w.weakTopic.v} %)`);
+  const gd = gramDue()[0];
+  if (gd) parts.push(`révision de grammaire : ${gd.title.toLowerCase()}`);
+  else if (w.weakTopic) parts.push(`${w.weakTopic.t.title.toLowerCase()} (${w.weakTopic.v} %)`);
   else if (w.newTopic) parts.push(`nouvelle fiche : ${w.newTopic.t.title.toLowerCase()}`);
   return parts.join(" · ");
 }
@@ -1144,6 +1205,7 @@ function finishRun() {
   } else if (T.kind === "cert") {
     rec.cert = certScore(T.qs, T.res); rec.score = Math.round(Object.values(rec.cert.P).reduce((a, b) => a + b, 0) / Object.keys(rec.cert.P).length); rec.lvl = rec.cert.lvl;
   } else { rec.mode = T.opts.mode; if (T.opts.topic) rec.topic = T.opts.topic; }
+  gramSchedule(T.qs, T.res);
   rec.id = Date.now(); rec.title = T.title;
   rec.qs = T.qs.map((q, k) => ({ q: slimQ(q), r: slimR(T.res[k]) }));
   T.rec = rec;
@@ -1327,10 +1389,12 @@ function viewHome() {
       <div style="display:grid;gap:10px">
         <div class="eyebrow">${esc(frDate(dkey()))}</div>
         <h2>Bonjour ${esc(S.profile?.name || "")}</h2>
-        <p class="muted" style="margin:0">${S.level === "C2" ? "Vous êtes au niveau C2. Entretenez-le avec les révisions et les séries." : `Progression vers ${nx} : <b>${ready} %</b> des cartes ${nx} apprises. L'examen de passage est conseillé à partir de 50 %.`}</p>
+        <p class="muted" style="margin:0">${S.level === "C2" ? "Vous êtes au niveau C2. Entretenez-le avec les révisions et les séries." : `Progression vers ${nx} : <b>${ready} %</b> des cartes ${nx} apprises. ${esc(etaText(levelEta()))}`}</p>
+        ${(() => { const ws = weekStats(weekStart()), g = Number(S.prefs.weekGoal) || 5; return `<div style="display:grid;gap:6px"><span class="small"><b>Cette semaine : ${ws.days}/${g} jours</b> · ${ws.min} min${ws.days >= g ? " · objectif atteint ✓" : ""}</span><div class="sess-steps" style="--n:7">${weekDays(weekStart()).map((k) => `<span class="${S.act[k] ? "on" : k === dkey() ? "cur" : ""}" title="${esc(frDate(k))}"></span>`).join("")}</div></div>`; })()}
         <div class="actions">${allDone ? `<span class="chip">✓ Session du jour terminée</span><a class="btn" href="#entrainement">S'entraîner encore</a>` : `<button class="btn primary big" data-sessnext="-1">${sessOn() ? `Continuer ma session · ${nDone}/${SESS.length}` : "Démarrer ma session"} <small style="opacity:.8;font-weight:500">≈ ${sessLeftMin()} min</small></button>`}${S.level !== "C2" ? `<button class="btn gold" data-exam="${nx}">Examen ${nx}</button>` : ""}</div>
       </div>
     </section>
+    ${(() => { const last = addDays(weekStart(), -7); const ws = weekStats(last); return S.weekSeen !== weekStart() && ws.days ? `<section class="panel"><div class="actions between"><h3>Bilan de la semaine dernière</h3><button class="btn ghost" data-weekseen="1">Fermer</button></div>${weekReport(last)}</section>` : ""; })()}
     ${RESUME ? `<div class="notice" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span><b>Test en cours :</b> ${esc(RESUME.title)} · question ${Math.min(RESUME.qs.length, RESUME.res.length + 1)}/${RESUME.qs.length}</span><span class="actions"><button class="btn primary" data-resume="1">Reprendre</button><button class="btn ghost" data-dropresume="1">Abandonner</button></span></div>` : ""}
     ${needBackup() ? `<div class="notice warn" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span>${S.lastBackup ? "Dernière sauvegarde il y a plus d'une semaine." : "Aucune sauvegarde de votre progression."} Elle est seulement dans ce téléphone.</span><button class="btn" data-backup="1">Sauvegarder maintenant</button></div>` : ""}
     <section class="panel"><h3>Ma session du jour <span class="small muted" style="font-weight:500">· ${SESS.length} étapes, ${allDone ? "terminée" : `≈ ${sessLeftMin()} min restantes`}</span></h3><div class="tasks">
@@ -1658,7 +1722,7 @@ function viewGrammar() {
       <div class="actions"><button class="btn primary big" data-practice="topic" data-topic="${esc(t.id)}">S'entraîner : ${t.q.length + t.cj.length} questions</button></div>`;
   }
   const w = weakness();
-  const card = (x) => { const v = topicPct(x.id), a = S.gt[x.id]; return `<button class="topic" data-gtopic="${esc(x.id)}"><span class="meta"><span class="l"><span class="chip lv">${esc(x.lvl)}</span>${v !== null && v < 70 ? ' <span class="chip warn">à revoir</span>' : ""}</span></span><b>${esc(x.title)}</b><div class="bar ${v !== null && v < 70 ? "gold" : ""}"><span style="width:${v || 0}%"></span></div><span class="small muted">${a ? `${v === null ? "–" : v + " %"} · ${a[1]} réponses` : "Pas encore travaillée"} · ${x.q.length + x.cj.length} exercices</span></button>`; };
+  const card = (x) => { const v = topicPct(x.id), a = S.gt[x.id]; return `<button class="topic" data-gtopic="${esc(x.id)}"><span class="meta"><span class="l"><span class="chip lv">${esc(x.lvl)}</span>${v !== null && v < 70 ? ' <span class="chip warn">à revoir</span>' : S.gtr[x.id] && S.gtr[x.id].d <= dkey() ? ' <span class="chip warn">révision du jour</span>' : ""}</span></span><b>${esc(x.title)}</b><div class="bar ${v !== null && v < 70 ? "gold" : ""}"><span style="width:${v || 0}%"></span></div><span class="small muted">${a ? `${v === null ? "–" : v + " %"} · ${a[1]} réponses` : "Pas encore travaillée"} · ${x.q.length + x.cj.length} exercices</span></button>`; };
   const prio = w.weakTopic ? w.weakTopic.t : w.newTopic ? w.newTopic.t : null;
   return `<section class="head"><div><h2>Grammaire &amp; conjugaison</h2><p>Une fiche par point de grammaire : la règle expliquée en français, des exemples à écouter, puis des exercices corrigés. Votre réussite par fiche est suivie pour vous proposer quoi revoir.</p></div></section>
     ${prio ? `<div class="panel smart" style="gap:8px"><div class="eyebrow">${w.weakTopic ? "À revoir en priorité" : "Prochaine fiche conseillée"}</div><b>${esc(prio.title)} · ${esc(prio.lvl)}</b><div class="actions"><button class="btn primary" data-gtopic="${esc(prio.id)}">Ouvrir la fiche</button><button class="btn" data-practice="topic" data-topic="${esc(prio.id)}">S'entraîner directement</button></div></div>` : ""}
@@ -1714,6 +1778,9 @@ function viewLevel() {
         : `<p class="muted" style="margin:0">Niveau maximal atteint. Les séries et révisions entretiennent vos acquis.</p><div class="actions"><button class="btn" data-placement="1">Refaire le test de positionnement</button></div>`)
         : `<div class="actions"><button class="btn primary big" data-placement="1">Passer le test de positionnement</button></div>`}
     </section>
+    <section class="panel"><h3>Bilan de la semaine</h3>${weekReport(weekStart())}
+      <p class="small muted" style="margin:0">${esc(etaText(levelEta()))} ${gramDue().length ? `${gramDue().length} fiche${gramDue().length > 1 ? "s" : ""} de grammaire à revoir aujourd'hui.` : ""}</p>
+      <details><summary class="small">Semaine dernière</summary>${weekReport(addDays(weekStart(), -7))}</details></section>
     <section class="panel"><h3>Mini-certification</h3>${(() => { const lc = S.tests.filter((t) => t.kind === "cert").slice(-1)[0]; return lc ? `<p style="margin:0">Dernière : <b>${esc(lc.lvl)}</b> estimé · ${lc.cert.tot}/990 · ${esc(frDate(lc.d, { day: "numeric", month: "long" }))}</p>` : `<p class="muted" style="margin:0">Pas encore passée. Elle donne un niveau estimé par compétence en 35 minutes environ.</p>`; })()}
       <div class="actions"><button class="btn gold" data-cert="1">Passer la mini-certification</button></div></section>
     <section class="panel"><h3>Compétences</h3><div class="skills">${SK.map((sk) => { const v = skillPct(sk); return `<div class="skill"><span>${SK_NAME[sk]}</span><div class="bar"><span style="width:${v || 0}%"></span></div><span class="v">${v === null ? "–" : v + " %"}</span></div>`; }).join("")}</div>
@@ -1749,6 +1816,7 @@ function viewProfile() {
       <div class="row"><label class="lbl" for="sJob">Métier</label><input type="text" id="sJob" value="${esc(p.job || "")}" maxlength="80"></div>
       <div class="grid2">
         <div class="row"><label class="lbl" for="sDaily">Nouvelles cartes par jour</label><select id="sDaily">${[5, 10, 15].map((v) => `<option value="${v}" ${S.prefs.daily === v ? "selected" : ""}>${v} mots + ${v} expressions</option>`).join("")}</select></div>
+        <div class="row"><label class="lbl" for="sWeek">Objectif : jours d'étude par semaine</label><select id="sWeek">${[3, 4, 5, 6, 7].map((v) => `<option value="${v}" ${Number(S.prefs.weekGoal) === v ? "selected" : ""}>${v} jours</option>`).join("")}</select></div>
         <div class="row"><label class="lbl" for="sShare">Équilibre métier / général</label><select id="sShare">${[[0.3, "70 % métier"], [0.5, "50 / 50"], [0.7, "70 % général"]].map(([v, l]) => `<option value="${v}" ${S.prefs.genShare === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       </div>
       <div class="row"><span class="lbl">Domaines professionnels</span><div class="checks">${PRO.map((k) => `<label><input type="checkbox" data-dom="${k}" ${S.prefs.domains.includes(k) ? "checked" : ""}>${esc(DOM[k].label)}</label>`).join("")}</div>
@@ -1890,6 +1958,7 @@ app.addEventListener("click", (ev) => {
   if (ds.resume && RESUME) { T = { ...RESUME, plays: 0 }; if (T.res[T.i] && !T.fb) T.i++; location.hash = "#test"; render(); return; }
   if (ds.dropresume) { clearRun(); render(); return; }
   if (ds.backup) { backupFile(); return; }
+  if (ds.weekseen) { S.weekSeen = weekStart(); save(); render(); return; }
   if (ds.cert) { startRun("cert"); return; }
   if (ds.once && T) { if (T.plays) return; T.plays = 1; b.disabled = true; b.lastChild.textContent = "Écoute en cours…"; speak(T.qs[T.i].say, false, b).then(() => { if (b.isConnected) b.lastChild.textContent = "Déjà écouté"; }); return; }
   if (ds.recstart) { recStart(Number(ds.recstart) || 45, ds.reckey); return; }
@@ -1969,6 +2038,7 @@ app.addEventListener("change", (ev) => {
     S.prefs.domains = PRO.filter((k) => set.has(k)); save();
   }
   else if (el.id === "sName" || el.id === "sJob" || el.id === "sGoal") { S.profile = { ...(S.profile || {}), name: $("#sName").value.trim() || "Vous", job: $("#sJob").value.trim(), goal: $("#sGoal").value }; save(); updateHeader(); }
+  else if (el.id === "sWeek") { S.prefs.weekGoal = Number(el.value); save(); }
   else if (el.id === "sDaily") { S.prefs.daily = Number(el.value); save(); }
   else if (el.id === "sShare") { S.prefs.genShare = Number(el.value); save(); }
   else if (el.id === "optEngine") { S.prefs.engine = el.value; save(); render(); }
