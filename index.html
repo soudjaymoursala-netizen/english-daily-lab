@@ -155,6 +155,25 @@ main { padding-block: 22px 72px; display: grid; gap: 18px; }
 .dots span { height: 6px; border-radius: 3px; background: var(--line); }
 .dots span.on { background: var(--accent); }
 
+.typein { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.05rem; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.typein:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); border-color: var(--accent); }
+.hintline { color: var(--muted); font-size: 0.92rem; }
+.corr { border: 1px solid var(--line); border-radius: 13px; padding: 12px 14px; display: grid; gap: 5px; }
+.corr.ko { border-left: 4px solid var(--bad); }
+.corr.okk { border-left: 4px solid var(--good); }
+.corr .lab { font-size: 0.8rem; color: var(--muted); }
+.corr .yours.ko-t { text-decoration: line-through; text-decoration-thickness: 1px; }
+.topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.topic { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r); padding: 14px 16px; display: grid; gap: 8px; color: var(--ink); font: inherit; box-shadow: var(--shadow); }
+.topic:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.topic b { font-size: 1rem; }
+.topic .chip.warn { background: var(--bad-soft); color: var(--bad); }
+.lesson { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+.vtable { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+.vtable th, .vtable td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.vtable th { font-family: var(--f-mono); font-size: 0.7rem; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.vtable td.fr { color: var(--muted); }
+.smart { border: 1.5px solid var(--accent); }
 .dlg-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
 .dlg-card { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r); padding: 16px; display: grid; gap: 8px; align-content: start; box-shadow: var(--shadow); color: var(--ink); font: inherit; }
 .dlg-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
@@ -294,9 +313,11 @@ textarea { resize: vertical; min-height: 84px; }
     <a href="#lecon" data-v="lecon">Leçon du jour</a>
     <a href="#revision" data-v="revision">Révision<span class="count" id="tabDue" hidden></span></a>
     <a href="#entrainement" data-v="entrainement">Entraînement</a>
+    <a href="#grammaire" data-v="grammaire">Grammaire</a>
     <a href="#dialogues" data-v="dialogues">Dialogues</a>
     <a href="#prononciation" data-v="prononciation">Prononciation</a>
     <a href="#niveau" data-v="niveau">Niveau &amp; examens</a>
+    <a href="#corrections" data-v="corrections">Corrections</a>
     <a href="#profil" data-v="profil">Profil</a>
   </div>
 </nav>
@@ -308,6 +329,7 @@ textarea { resize: vertical; min-height: 84px; }
 <script src="data.js"></script>
 <script src="data-general.js"></script>
 <script src="data-dialogues.js"></script>
+<script src="data-grammar.js"></script>
 <script src="audio/manifest.js"></script>
 <script>
 (() => {
@@ -373,18 +395,18 @@ const itemsOf = (filter) => [...ITEMS.values()].filter(filter);
 
 /* ================= État ================= */
 const LS_KEY = "edl-state-v1", LS_CUSTOM = "edl-custom-v1";
-const SK = ["vocab", "grammar", "listen", "dict", "pron"];
+const SK = ["vocab", "grammar", "conj", "listen", "dict", "pron"];
 const defaultState = () => ({
   v: 2, upd: 0, start: dkey(), profile: null, level: null, levelHist: [], tests: [],
   prefs: { domains: PRO.slice(), genShare: 0.5, daily: 10, engine: "auto", accent: "en-US", rate: 1, audioFirst: true, voiceName: "", lead: 250, primer: true },
-  dlg: {}, days: {}, srs: {}, act: {}, sk: { vocab: [0, 0], grammar: [0, 0], listen: [0, 0], dict: [0, 0], pron: [0, 0] }
+  dlg: {}, days: {}, srs: {}, act: {}, sk: { vocab: [0, 0], grammar: [0, 0], conj: [0, 0], listen: [0, 0], dict: [0, 0], pron: [0, 0] }, gt: {}, err: {}
 });
 let S = defaultState();
 let CUSTOM = [];
 function mergeState(x) {
   const d = defaultState();
   if (!x || typeof x !== "object") return d;
-  const s = { ...d, ...x, prefs: { ...d.prefs, ...(x.prefs || {}) }, sk: { ...d.sk, ...(x.sk || {}) }, days: x.days || {}, srs: x.srs || {}, act: x.act || {}, tests: x.tests || [], levelHist: x.levelHist || [], dlg: x.dlg || {} };
+  const s = { ...d, ...x, prefs: { ...d.prefs, ...(x.prefs || {}) }, sk: { ...d.sk, ...(x.sk || {}) }, days: x.days || {}, srs: x.srs || {}, act: x.act || {}, tests: x.tests || [], levelHist: x.levelHist || [], dlg: x.dlg || {}, gt: x.gt || {}, err: x.err || {} };
   s.prefs.domains = (s.prefs.domains || []).filter((k) => PRO.includes(k));
   if (x.stats && !x.sk) { // migration v1
     s.sk.dict = [x.stats.dictSum || 0, x.stats.dictN || 0];
@@ -683,6 +705,72 @@ function grammarQ(g, lvl) { return mcq({ sk: "grammar", lvl, prompt: g[0], expla
 function dictQ(it) { return { sk: "dict", lvl: it.lvl, item: it.id, prompt: "Écrivez la phrase entendue.", say: sentence(it), text: sentence(it), tr: sentenceFr(it) }; }
 const genItems = (t, l) => itemsOf((x) => x.dom === "gen" && x.t === t && x.lvl === l);
 
+/* ---------- Nouveaux exercices : réponses à écrire, phrases à compléter, conjugaison ---------- */
+const TOPICS = window.EN_GRAM_TOPICS || [];
+const IRREG = window.EN_IRREG || [];
+const topicById = (id) => TOPICS.find((t) => t.id === id);
+const escRe = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const normA = (x) => words(x).join(" ");
+function lev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } }
+  return d[b.length];
+}
+// Variantes acceptées : « learnt / learned », « got (US: gotten) »
+function alts(x) {
+  const out = [];
+  String(x).split("/").forEach((p) => { const m = p.match(/\(([^)]*)\)/); if (m) out.push(m[1].replace(/^.*:\s*/, "").trim()); const b = p.replace(/\([^)]*\)/g, "").trim(); if (b) out.push(b); });
+  return out;
+}
+function typeCheck(q, v) {
+  const g = normA(v), flat = (x) => String(x).toLowerCase().replace(/[’‘'`]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  const acc = q.accept.flatMap(alts).filter(Boolean);
+  if (acc.some((a) => normA(a) === g || flat(a) === flat(v))) return { ok: true, typed: v };
+  const long = acc.find((a) => normA(a).split(" ").length > 4);
+  if (long) { const c = compare(flat(long), flat(v)); return { ok: c.score >= 85, score: c.score, typed: v, long: true }; }
+  if (acc.some((a) => normA(a).length >= 5 && lev(normA(a), g) <= 1)) return { ok: true, near: true, typed: v };
+  return { ok: false, typed: v };
+}
+const typeQ = (base) => ({ kind: "type", ...base });
+function prodQ(it) {
+  return typeQ({ sk: "vocab", lvl: it.lvl, item: it.id, mode: "prod", prompt: it.t === "w" ? `Écrivez en anglais : « ${it.fr} »` : `Dites-le en anglais (phrase entière) : « ${it.fr} »`, hint: it.t === "w" ? "un mot ou une expression courte" : "la phrase complète, comme sur la carte", accept: [it.en], sayAfter: it.en });
+}
+function clozeQ(it) {
+  if (it.t !== "w" || !it.ex) return null;
+  const m = it.ex.match(new RegExp("\\b(" + escRe(it.en) + "(?:s|es|ed|d|ing)?)\\b", "i"));
+  if (!m) return null;
+  return typeQ({ sk: "vocab", lvl: it.lvl, item: it.id, mode: "cloze", prompt: it.ex.replace(m[0], "___"), hint: `« ${it.fr} »`, accept: [m[0]], reveal: it.ex, tr: it.exFr });
+}
+const STOP = new Set("the a an to of and or in on at for with is are was be it you we i my your our this that have has will would can not do does did me him her them they he she there their what about from up out off over just get got".split(" "));
+function exprQ(it) {
+  if (it.t !== "e") return null;
+  const toks = it.en.match(/[A-Za-z']+/g) || [];
+  const cands = toks.filter((w, k) => w.length >= 3 && !STOP.has(w.toLowerCase()) && k > 0);
+  if (!cands.length) return null;
+  const word = shuffle(cands)[0];
+  const others = shuffle(itemsOf((x) => x.t === "e" && x.id !== it.id).flatMap((x) => (x.en.match(/[A-Za-z']+/g) || []).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase()))));
+  const wrong = [];
+  for (const w of others) { if (w.toLowerCase() !== word.toLowerCase() && !wrong.some((x) => x.toLowerCase() === w.toLowerCase()) && Math.abs(w.length - word.length) <= 3) wrong.push(w.toLowerCase()); if (wrong.length >= 3) break; }
+  if (wrong.length < 3) return null;
+  return mcq({ sk: "vocab", lvl: it.lvl, item: it.id, mode: "expr", prompt: it.en.replace(new RegExp("\\b" + escRe(word) + "\\b"), "___"), explain: `${it.fr}${it.note ? " · " + it.note : ""}`, sayAfter: it.en }, word.toLowerCase(), wrong);
+}
+const topicQ = (g, t) => mcq({ sk: "grammar", lvl: t.lvl, topic: t.id, prompt: g[0], explain: g[3] }, g[1][g[2]], g[1].filter((_, k) => k !== g[2]));
+const conjQ = (c, t) => typeQ({ sk: "conj", lvl: t.lvl, topic: t.id, prompt: c[0], hint: c[1], accept: c[2], explain: c[3] });
+const irregSay = (v) => `${v[0]}, ${v[1].replace(/\s*\/\s*/g, ", ").replace(/\s*\(.*\)/, "")}, ${v[2].replace(/\s*\/\s*/g, ", ").replace(/\s*\(.*\)/, "")}`;
+function irregQ(v, which) {
+  which = which || (Math.random() < 0.5 ? 1 : 2);
+  return typeQ({ sk: "conj", lvl: v[4], item: "v|" + v[0], mode: "irreg", prompt: `${which === 1 ? "Prétérit" : "Participe passé"} de « ${v[0]} » (${v[3]})`, hint: which === 1 ? "ex. go → went" : "ex. go → gone", accept: [v[which]], explain: `${v[0]} · ${v[1]} · ${v[2]}`, sayAfter: irregSay(v) });
+}
+const lvlUpTo = (L) => (x) => lvIdx(x) <= lvIdx(L);
+const topicsFor = (L) => TOPICS.filter((t) => lvIdx(t.lvl) <= lvIdx(L));
+const irregFor = (L) => IRREG.filter((v) => lvIdx(v[4]) <= lvIdx(L));
+const fill = (arr, n) => arr.filter(Boolean).slice(0, n);
+// Questions de grammaire d'un niveau : banque générale + exercices des fiches
+function grammarPool(levels) {
+  return [...levels.flatMap((l) => (window.EN_GRAMMAR[l] || []).map((g) => grammarQ(g, l))), ...TOPICS.filter((t) => levels.includes(t.lvl)).flatMap((t) => t.q.map((g) => topicQ(g, t)))];
+}
+
 function buildPlacement() {
   const qs = [];
   for (const L of LEVELS) {
@@ -702,7 +790,7 @@ function buildExam(target) {
   const take = (n) => ordered.splice(0, n);
   take(8).forEach((it, k) => qs.push(vocabQ(it, k % 3 === 2)));
   take(6).forEach((it) => qs.push(listenQ(it)));
-  shuffle(window.EN_GRAMMAR[target]).slice(0, 6).forEach((g) => qs.push(grammarQ(g, target)));
+  shuffle(grammarPool([target])).slice(0, 6).forEach((q) => qs.push(q));
   take(2).forEach((it) => qs.push(dictQ(it)));
   return shuffle(qs.slice(0, 20)).concat(qs.slice(20));
 }
@@ -716,25 +804,91 @@ function practicePool(src) {
   if (src === "all") return [...ITEMS.values()];
   return itemsOf((x) => (x.lvl === cur || x.lvl === nx) && (x.dom === "gen" || S.prefs.domains.includes(x.dom)));
 }
-function buildPractice(mode, src) {
+function buildPractice(mode, src, opts = {}) {
+  if (mode === "smart") return buildSmart();
+  if (mode === "errors") return errorQs(10);
+  if (mode === "redo") return (opts.qs || []).map(reshuffle);
+  if (mode === "topic") { const t = topicById(opts.topic); return t ? shuffle([...t.q.map((g) => topicQ(g, t)), ...t.cj.map((c) => conjQ(c, t))]) : []; }
+  if (mode === "irreg") return shuffle(IRREG.filter((v) => (opts.lv ? v[4] === opts.lv : lvIdx(v[4]) <= lvIdx(nextLvl(curLevel()))))).slice(0, 12).map((v) => irregQ(v));
   const p = shuffle(practicePool(src));
+  const nxL = src === "all" ? "C2" : nextLvl(curLevel());
+  if (mode === "prod") return fill([...p.filter((x) => x.t === "w").slice(0, 8).map(prodQ), ...p.filter((x) => x.t === "e").slice(0, 2).map(prodQ)], 10);
+  if (mode === "cloze") return fill(p.map(clozeQ), 10);
+  if (mode === "expr") return fill(p.map(exprQ), 10);
+  if (mode === "conj") return shuffle([...shuffle(topicsFor(nxL).flatMap((t) => t.cj.map((c) => conjQ(c, t)))).slice(0, 6), ...shuffle(irregFor(nxL)).slice(0, 6).map((v) => irregQ(v))]);
   const cur = curLevel(), lvls = src === "all" ? LEVELS : [cur, nextLvl(cur)];
-  const gram = shuffle(lvls.flatMap((l) => window.EN_GRAMMAR[l].map((g) => [g, l])));
+  const gram = shuffle(grammarPool(lvls));
   const qs = [];
   if (mode === "listen") p.slice(0, 10).forEach((it) => qs.push(listenQ(it)));
   else if (mode === "vocab") p.slice(0, 10).forEach((it, k) => qs.push(vocabQ(it, k % 2 === 1)));
-  else if (mode === "grammar") gram.slice(0, 10).forEach(([g, l]) => qs.push(grammarQ(g, l)));
+  else if (mode === "grammar") gram.slice(0, 10).forEach((q) => qs.push(q));
   else if (mode === "dict") p.slice(0, 6).forEach((it) => qs.push(dictQ(it)));
   else { // mélange
     p.slice(0, 4).forEach((it, k) => qs.push(vocabQ(it, k % 2 === 1)));
     p.slice(4, 7).forEach((it) => qs.push(listenQ(it)));
-    gram.slice(0, 2).forEach(([g, l]) => qs.push(grammarQ(g, l)));
+    gram.slice(0, 2).forEach((q) => qs.push(q));
+    fill(p.slice(8).map(clozeQ), 1).forEach((q) => qs.push(q));
+    fill(p.slice(9).map(exprQ), 1).forEach((q) => qs.push(q));
     p.slice(7, 8).forEach((it) => qs.push(dictQ(it)));
   }
   return shuffle(qs);
 }
-const MODE_NAME = { listen: "Compréhension orale", vocab: "Vocabulaire", grammar: "Grammaire", dict: "Dictée", mix: "Mélange complet" };
-const SK_NAME = { vocab: "Vocabulaire", grammar: "Grammaire", listen: "Compréhension orale", dict: "Dictée", pron: "Prononciation" };
+const MODE_NAME = { listen: "Compréhension orale", vocab: "Vocabulaire", grammar: "Grammaire", dict: "Dictée", mix: "Mélange complet", smart: "Série personnalisée", errors: "Mes erreurs", redo: "Questions ratées", topic: "Fiche de grammaire", irreg: "Verbes irréguliers", prod: "Écrire le mot", cloze: "Phrases à compléter", expr: "Expressions à compléter", conj: "Conjugaison" };
+
+/* ---------- Carnet d'erreurs et suivi des points faibles ---------- */
+const errKey = (q) => [q.sk, q.mode || "", q.item || "", q.topic || "", q.prompt].join("|");
+const slimQ = (q) => { const o = {}; for (const k of ["kind", "sk", "lvl", "item", "mode", "topic", "prompt", "hint", "opts", "ans", "accept", "explain", "reveal", "sayAfter", "say", "text", "tr", "audioOnly"]) if (q[k] !== undefined && q[k] !== null) o[k] = q[k]; return o; };
+const slimR = (r) => { if (!r) return null; const o = { ok: !!r.ok }; for (const k of ["pick", "score", "typed", "near"]) if (r[k] !== undefined) o[k] = r[k]; return o; };
+function reshuffle(q) { q = { ...q }; return q.opts && q.ans >= 0 ? mcq(q, q.opts[q.ans], q.opts.filter((_, k) => k !== q.ans)) : q; }
+function trackAnswer(q, r) {
+  if (q.topic) { const a = S.gt[q.topic] || [0, 0]; a[0] += r.ok ? 1 : 0; a[1]++; S.gt[q.topic] = a; }
+  const k = errKey(q), e = S.err[k];
+  if (!r.ok) S.err[k] = { q: slimQ(q), n: (e ? e.n : 0) + 1, s: 0, d: dkey() };
+  else if (e) { e.s++; if (e.s >= 2) delete S.err[k]; } // retiré après 2 bonnes réponses de suite
+  const keys = Object.keys(S.err);
+  if (keys.length > 200) keys.sort((a, b) => S.err[a].d.localeCompare(S.err[b].d)).slice(0, keys.length - 200).forEach((x) => delete S.err[x]);
+}
+const errList = () => Object.values(S.err).sort((a, b) => b.n - a.n || b.d.localeCompare(a.d));
+const errorQs = (n) => errList().slice(0, n).map((e) => reshuffle(e.q));
+const topicPct = (id) => { const a = S.gt[id]; return a && a[1] >= 3 ? Math.round((a[0] / a[1]) * 100) : null; };
+// Lit la progression enregistrée : compétence la plus faible, fiche de grammaire à revoir, fiche jamais travaillée.
+function weakness() {
+  const sks = ["listen", "vocab", "grammar", "conj", "dict"].map((k) => { const a = S.sk[k] || [0, 0]; const v = skillPct(k); return { k, v: a[1] >= 5 ? v : null, n: a[1] }; });
+  const tried = sks.filter((x) => x.v !== null).sort((a, b) => a.v - b.v);
+  const weakSkill = tried.length ? tried[0] : { k: "listen", v: null, n: 0 };
+  const nx = nextLvl(curLevel());
+  const tps = topicsFor(nx).map((t) => ({ t, v: topicPct(t.id) }));
+  const weakTopic = tps.filter((x) => x.v !== null && x.v < 80).sort((a, b) => a.v - b.v)[0] || null;
+  const newTopic = tps.filter((x) => !S.gt[x.t.id]).sort((a, b) => lvIdx(a.t.lvl) - lvIdx(b.t.lvl))[0] || null;
+  return { weakSkill, weakTopic, newTopic, errors: Object.keys(S.err).length };
+}
+function skillQs(k, n) {
+  const p = shuffle(practicePool("level"));
+  if (k === "listen") return p.slice(0, n).map(listenQ);
+  if (k === "dict") return p.slice(0, n).map(dictQ);
+  if (k === "grammar") return shuffle(grammarPool([curLevel(), nextLvl(curLevel())])).slice(0, n);
+  if (k === "conj") return shuffle([...topicsFor(nextLvl(curLevel())).flatMap((t) => t.cj.map((c) => conjQ(c, t))), ...irregFor(nextLvl(curLevel())).map((v) => irregQ(v))]).slice(0, n);
+  return fill(p.map((it, i) => (i % 3 === 0 ? prodQ(it) : i % 3 === 1 ? clozeQ(it) || vocabQ(it, true) : it.t === "e" ? exprQ(it) || vocabQ(it) : vocabQ(it))), n);
+}
+function buildSmart() {
+  const w = weakness(), qs = [];
+  qs.push(...errorQs(4));
+  qs.push(...skillQs(w.weakSkill.k, 4));
+  if (w.weakSkill.k !== "listen") qs.push(...skillQs("listen", 2));
+  const t = (w.weakTopic || w.newTopic || {}).t;
+  if (t) qs.push(...shuffle([...t.q.map((g) => topicQ(g, t)), ...t.cj.map((c) => conjQ(c, t))]).slice(0, 3));
+  if (qs.length < 12) qs.push(...skillQs("vocab", 12 - qs.length));
+  return shuffle(qs).slice(0, 14);
+}
+function smartReason() {
+  const w = weakness(), parts = [];
+  if (w.errors) parts.push(`${w.errors} erreur${w.errors > 1 ? "s" : ""} à corriger`);
+  parts.push(w.weakSkill.v === null ? "compréhension orale (votre priorité)" : `${SK_NAME[w.weakSkill.k].toLowerCase()} (${w.weakSkill.v} %)`);
+  if (w.weakTopic) parts.push(`${w.weakTopic.t.title.toLowerCase()} (${w.weakTopic.v} %)`);
+  else if (w.newTopic) parts.push(`nouvelle fiche : ${w.newTopic.t.title.toLowerCase()}`);
+  return parts.join(" · ");
+}
+const SK_NAME = { vocab: "Vocabulaire", grammar: "Grammaire", conj: "Conjugaison", listen: "Compréhension orale", dict: "Dictée", pron: "Prononciation" };
 
 /* Déroulé d'un test (positionnement, examen, série) */
 let T = null;
@@ -743,7 +897,7 @@ function startRun(kind, opts = {}) {
   let qs, title;
   if (kind === "placement") { qs = buildPlacement(); title = "Test de positionnement"; }
   else if (kind === "exam") { qs = buildExam(opts.target); title = `Examen de passage ${opts.target}`; }
-  else { qs = buildPractice(opts.mode, opts.src); title = `Série · ${MODE_NAME[opts.mode]}`; }
+  else { qs = buildPractice(opts.mode, opts.src, opts); title = opts.mode === "topic" ? `Grammaire · ${(topicById(opts.topic) || {}).title || ""}` : opts.mode === "irreg" && opts.lv ? `Verbes irréguliers ${opts.lv}` : `Série · ${MODE_NAME[opts.mode]}`; }
   if (!qs.length) { toast("Pas assez de contenu pour cette série."); return; }
   T = { kind, title, qs, i: 0, res: [], fb: kind === "practice", opts, plays: 0, done: false };
   if (location.hash !== "#test") location.hash = "#test"; else render();
@@ -754,6 +908,7 @@ function answer(r) {
   const q = T.qs[T.i];
   T.res[T.i] = r;
   addSkill(q.sk, q.sk === "dict" ? r.score : r.ok ? 1 : 0);
+  trackAnswer(q, r);
   bump(); save();
   if (!T.fb) nextQ(); else render();
 }
@@ -784,9 +939,12 @@ function finishRun() {
     const li = by.listen ? by.listen[0] / by.listen[1] : 1;
     rec.target = T.opts.target; rec.pass = score >= 75 && li >= 0.6;
     if (rec.pass && lvIdx(T.opts.target) > lvIdx(curLevel())) { S.level = T.opts.target; S.levelHist.push({ d: dkey(), lvl: T.opts.target, how: "Examen réussi" }); }
-  } else rec.mode = T.opts.mode;
+  } else { rec.mode = T.opts.mode; if (T.opts.topic) rec.topic = T.opts.topic; }
+  rec.id = Date.now(); rec.title = T.title;
+  rec.qs = T.qs.map((q, k) => ({ q: slimQ(q), r: slimR(T.res[k]) }));
   T.rec = rec;
   S.tests.push(rec); if (S.tests.length > 80) S.tests = S.tests.slice(-80);
+  S.tests.slice(0, -40).forEach((t) => delete t.qs); // corrections détaillées : 40 dernières
   save();
 }
 
@@ -934,7 +1092,7 @@ function viewHome() {
     <section class="panel"><h3>Programme du jour</h3><div class="tasks">
       ${task(lW + lE >= tot && tot > 0, "Leçon du jour", `${lW + lE}/${tot} cartes apprises · ${lW} mots, ${lE} expressions`, "#lecon", "Leçon")}
       ${task(due === 0, "Révisions", due ? `${due} carte${due > 1 ? "s" : ""} à revoir aujourd'hui` : "À jour", "#revision", "Réviser")}
-      ${task(practicedToday, "Une série d'entraînement", "Écoute, vocabulaire, grammaire ou dictée, à refaire autant que vous voulez", "#entrainement", "S'entraîner")}
+      ${task(practicedToday, "Votre série personnalisée", esc(smartReason()), "#entrainement", "S'entraîner")}
       ${task(Object.values(S.dlg).some((x) => x.d === dkey()), "Un dialogue", "Écouter une conversation sans le texte, répondre, puis jouer un rôle à voix haute", "#dialogues", "Écouter")}
       ${task(S.pronDay === dkey(), "Prononciation", "Shadowing : écouter, répéter, comparer", "#prononciation", "Parler")}
     </div></section>
@@ -1003,7 +1161,13 @@ function viewPractice() {
   const card = (mode, desc) => `<div class="panel" style="gap:10px"><div class="eyebrow">${esc(MODE_NAME[mode])}</div><p style="margin:0">${desc}</p><div class="actions"><button class="btn primary" data-practice="${mode}">Lancer une série</button></div></div>`;
   return `<section class="head"><div><h2>Entraînement</h2><p>Des séries courtes avec correction immédiate. Refaites-les autant de fois que vous voulez : la même série pour consolider, ou une nouvelle série.</p></div>
       <div class="seg" role="group" aria-label="Source des questions">${[["cards", "Mes cartes"], ["level", `Mon niveau (${curLevel()}-${nextLvl(curLevel())})`], ["all", "Toute la banque"]].map(([k, l]) => `<button data-src="${k}" aria-pressed="${prSrc === k}">${l}</button>`).join("")}</div></section>
+    <div class="panel smart" style="gap:10px"><div class="eyebrow">Recommandé pour vous</div><h3 style="margin:0">Série personnalisée</h3><p style="margin:0">Construite à partir de vos résultats : ${esc(smartReason())}.</p>
+      <div class="actions"><button class="btn primary" data-practice="smart">Lancer ma série</button>${Object.keys(S.err).length ? `<button class="btn" data-practice="errors">Réviser mes erreurs (${Object.keys(S.err).length})</button>` : ""}<a class="btn ghost" href="#corrections">Mes corrections</a></div></div>
     <div class="grid2">
+      ${card("prod", "10 mots à écrire vous-même en anglais à partir du français : le meilleur exercice pour retenir (production active).")}
+      ${card("cloze", "10 phrases réelles où il manque le mot : retrouvez-le et écrivez-le, avec sa forme correcte.")}
+      ${card("expr", "10 expressions idiomatiques dont il manque un mot. Idéal pour fixer les tournures toutes faites.")}
+      ${card("conj", "Temps à conjuguer et verbes irréguliers à écrire. Les fiches de cours sont dans l'onglet Grammaire.")}
       ${card("listen", "10 phrases entendues, sans texte : choisissez le sens. L'exercice clé pour votre oreille.")}
       ${card("dict", "6 phrases à écrire sous la dictée, corrigées mot à mot.")}
       ${card("vocab", "10 questions dans les deux sens : anglais vers français et français vers anglais.")}
@@ -1022,13 +1186,17 @@ function viewTest() {
     <button class="btn ghost" data-quit="1">Quitter</button></section>
     <div class="bar"><span style="width:${prog}%"></span></div>`;
   let body = `<div class="meta"><span class="l"><span class="chip">${esc(SK_NAME[q.sk])}</span>${T.kind === "practice" ? `<span class="chip lv">${esc(q.lvl)}</span>` : ""}</span><span>${T.kind === "practice" ? "Correction immédiate" : "Réponse enregistrée sans correction"}</span></div>`;
-  if (q.sk === "grammar") body += `<div class="prompt">${esc(q.prompt).replace("___", '<span class="blank">&nbsp;</span>')}</div>`;
+  if (String(q.prompt).includes("___")) body += `<div class="prompt">${esc(q.prompt).replace("___", '<span class="blank">&nbsp;</span>')}</div>`;
   else if (q.sk === "dict") body += `<div class="prompt">${esc(q.prompt)}</div>`;
   else if (q.audioOnly) body += `<div class="prompt">${esc(q.prompt)}</div>`;
   else body += `<div class="prompt">${esc(q.prompt)}</div>`;
   if (q.say && canSpeak()) body += `<div class="actions">${audioBtns(q.say, q.audioOnly || q.sk === "dict" ? "Écouter" : "Écouter le mot", q.audioOnly || q.sk === "dict")}<span class="muted small">Réécoutez autant que nécessaire.</span></div>`;
   else if (q.audioOnly && !canSpeak()) body += `<div class="notice warn">Audio indisponible : voici la phrase. « ${esc(q.say)} »</div>`;
-  if (q.sk === "dict") {
+  if (q.kind === "type") {
+    if (q.hint) body += `<div class="hintline">Indice : ${esc(q.hint)}</div>`;
+    if (!r) body += `<input type="text" class="typein" id="typeInput" placeholder="Votre réponse en anglais" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"><div class="actions"><button class="btn primary" data-typeok="1">Valider</button><button class="btn ghost" data-typeskip="1">Je ne sais pas</button></div>`;
+    else body += typeResult(q, r);
+  } else if (q.sk === "dict") {
     if (!r) body += `<textarea id="dictInput" placeholder="Tapez la phrase ici…" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><div class="actions"><button class="btn primary" data-dictok="1">Valider</button></div>`;
     else body += `<div class="result"><div class="score">${r.score} % · ${verdict(r.score)}</div>${diffHtml(r.cmp)}<div class="muted">${esc(q.tr)}</div></div>`;
   } else {
@@ -1049,6 +1217,22 @@ function viewTest() {
   if (r) body += `<div class="actions end"><button class="btn primary" data-next="1">${T.i + 1 < T.qs.length ? "Question suivante" : "Voir le résultat"}</button></div>`;
   return head + `<article class="card">${body}</article>`;
 }
+function typeResult(q, r) {
+  const good = q.accept[0];
+  let h = `<div class="result"><b class="${r.ok ? "ok-t" : "ko-t"}">${r.ok ? (r.near ? "Juste, à une lettre près" : "Bonne réponse") : r.typed ? "Pas tout à fait" : "Réponse"}</b>`;
+  if (r.typed && !(r.ok && !r.near)) h += `<div>Vous : <span class="${r.ok ? "" : "ko-t"}">${esc(r.typed)}</span></div>`;
+  if (r.long && r.typed) h += diffHtml(compare(good, r.typed));
+  h += `<div>Réponse : <b>${esc(q.accept.join(" ou "))}</b></div>`;
+  if (q.reveal) h += `<div>« ${esc(q.reveal)} »</div>`;
+  if (q.tr) h += `<div class="muted">${esc(q.tr)}</div>`;
+  if (q.explain) h += `<div class="muted">${esc(q.explain)}</div>`;
+  h += `</div>`;
+  const say = q.reveal || q.sayAfter;
+  if (say && canSpeak()) h += `<div class="actions">${audioBtns(say, "Écouter")}${micBtn(say)}</div><div class="mic-out" hidden></div>`;
+  return h;
+}
+const qGood = (q) => (q.kind === "type" ? q.accept.join(" ou ") : q.sk === "dict" ? q.text : q.opts && q.ans >= 0 ? q.opts[q.ans] : "");
+const qYour = (q, r) => (!r ? "Pas de réponse" : q.kind === "type" || q.sk === "dict" ? r.typed || "Je ne sais pas" : r.pick >= 0 && q.opts ? q.opts[r.pick] : "Je ne sais pas");
 function viewResult() {
   const rec = T.rec, by = rec.by;
   const wrong = T.qs.map((q, k) => [q, T.res[k]]).filter(([, r]) => !r || !r.ok);
@@ -1059,14 +1243,14 @@ function viewResult() {
   return `<section class="panel hero">
       <div class="ring" style="--p:${rec.score}"><div><span><b>${rec.score}</b><small>sur 100</small></span></div></div>
       <div style="display:grid;gap:8px"><div class="eyebrow">${esc(T.title)}</div><h2>${esc(title)}</h2><p class="muted" style="margin:0">${esc(sub)}</p>
-      <div class="actions">${T.kind === "practice" ? `<button class="btn primary" data-replay="1">${ICON.redo}Refaire la même série</button><button class="btn" data-practice="${esc(T.opts.mode)}">Nouvelle série</button>` : T.kind === "exam" ? `<button class="btn primary" data-exam="${esc(rec.target)}">${ICON.redo}Repasser l'examen</button>` : `<a class="btn primary" href="#lecon">Commencer mes leçons</a>`}<a class="btn" href="#niveau">Mes progrès</a></div></div>
+      <div class="actions">${T.kind === "practice" ? `<button class="btn primary" data-replay="1">${ICON.redo}Refaire la même série</button><button class="btn" data-practice="${esc(T.opts.mode)}">Nouvelle série</button>` : T.kind === "exam" ? `<button class="btn primary" data-exam="${esc(rec.target)}">${ICON.redo}Repasser l'examen</button>` : `<a class="btn primary" href="#lecon">Commencer mes leçons</a>`}<a class="btn" href="#niveau">Mes progrès</a><button class="btn" data-corr="${rec.id}">Toute la correction</button></div></div>
     </section>
     <section class="panel"><h3>Détail par compétence</h3><div class="skills">${Object.entries(by).map(([sk, [ok, n]]) => `<div class="skill"><span>${esc(SK_NAME[sk])}</span><div class="bar"><span style="width:${pct(ok, n)}%"></span></div><span class="v">${ok}/${n}</span></div>`).join("")}</div>
     ${rec.per ? `<h3>Par niveau</h3><div class="skills">${LEVELS.map((L) => { const a = rec.per[L] || [0, 0]; return `<div class="skill"><span>${L}</span><div class="bar ${pct(a[0], a[1]) >= 60 ? "" : "gold"}"><span style="width:${pct(a[0], a[1])}%"></span></div><span class="v">${pct(a[0], a[1])} %</span></div>`; }).join("")}</div><p class="small muted" style="margin:0">Un niveau est validé à partir de 60 % de bonnes réponses, en partant de A2.</p>` : ""}</section>
     ${wrong.length ? `<section class="panel"><h3>À retravailler (${wrong.length})</h3><div class="review-list">${wrong.map(([q]) => {
-      const good = q.sk === "dict" ? q.text : q.opts[q.ans];
+      const good = qGood(q);
       const listenText = q.reveal || q.sayAfter || (q.sk === "dict" ? q.text : q.say);
-      return `<div class="it"><span class="small muted">${esc(SK_NAME[q.sk])} · ${esc(q.lvl)}</span><span>${q.sk === "grammar" ? esc(q.prompt.replace("___", good)) : q.reveal ? `« ${esc(q.reveal)} »` : esc(q.prompt)}</span>${q.sk !== "grammar" ? `<b>${esc(good)}</b>` : ""}${q.explain ? `<span class="small muted">${esc(q.explain)}</span>` : ""}${listenText && canSpeak() ? `<div class="actions">${audioBtns(listenText, "Écouter")}</div>` : ""}</div>`;
+      return `<div class="it"><span class="small muted">${esc(SK_NAME[q.sk])} · ${esc(q.lvl)}</span><span>${String(q.prompt).includes("___") ? esc(q.prompt.replace("___", q.kind === "type" ? q.accept[0] : good)) : q.reveal ? `« ${esc(q.reveal)} »` : esc(q.prompt)}</span>${String(q.prompt).includes("___") && !q.reveal ? "" : `<b>${esc(good)}</b>`}${q.explain ? `<span class="small muted">${esc(q.explain)}</span>` : ""}${listenText && canSpeak() ? `<div class="actions">${audioBtns(listenText, "Écouter")}</div>` : ""}</div>`;
     }).join("")}</div></section>` : ""}`;
 }
 
@@ -1175,6 +1359,61 @@ function viewPron() {
       </ul></div>`;
 }
 
+const GR = { topic: null, irreg: false, lv: "B1" };
+function viewGrammar() {
+  if (GR.irreg) {
+    const list = IRREG.filter((v) => v[4] === GR.lv);
+    return `<section class="head"><div><div class="eyebrow"><button class="btn ghost" data-girreg="">← Toutes les fiches</button></div><h2>Verbes irréguliers</h2><p>Base, prétérit, participe passé. Écoutez-les en série à voix haute (« go, went, gone ») : le rythme aide à les retenir.</p></div></section>
+      <div class="seg" role="group" aria-label="Niveau">${["A2", "B1", "B2", "C1"].map((L) => `<button data-glv="${L}" aria-pressed="${GR.lv === L}">${L} · ${IRREG.filter((v) => v[4] === L).length}</button>`).join("")}</div>
+      <div class="actions"><button class="btn primary" data-practice="irreg" data-lv="${GR.lv}">S'entraîner sur les verbes ${GR.lv}</button><button class="btn" data-practice="irreg">Mélange jusqu'à ${nextLvl(curLevel())}</button></div>
+      <div class="panel" style="overflow-x:auto"><table class="vtable"><thead><tr><th>Base</th><th>Prétérit</th><th>Participe</th><th>Sens</th><th></th></tr></thead><tbody>${list.map((v) => `<tr><td><b>${esc(v[0])}</b></td><td>${esc(v[1])}</td><td>${esc(v[2])}</td><td class="fr">${esc(v[3])}</td><td>${canSpeak() ? `<button class="btn audio icon-btn" data-say="${esc(irregSay(v))}" title="Écouter">${ICON.play}</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  const t = GR.topic && topicById(GR.topic);
+  if (t) {
+    const v = topicPct(t.id), a = S.gt[t.id];
+    return `<section class="head"><div><div class="eyebrow"><button class="btn ghost" data-gtopic="">← Toutes les fiches</button> · ${esc(t.lvl)}</div><h2>${esc(t.title)}</h2><p>${a ? `Votre réussite : ${v === null ? "à confirmer" : v + " %"} sur ${a[1]} réponses.` : "Pas encore travaillée."}</p></div></section>
+      <section class="panel"><h3>La règle</h3><ul class="lesson">${t.lesson.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></section>
+      <section class="panel"><h3>Exemples</h3>${t.ex.map(([en, fr]) => `<div class="example"><span class="en">${esc(en)}</span><span class="tr">${esc(fr)}</span></div><div class="actions">${audioBtns(en)}${micBtn(en)}</div>`).join("")}<div class="mic-out" hidden></div></section>
+      <div class="actions"><button class="btn primary big" data-practice="topic" data-topic="${esc(t.id)}">S'entraîner : ${t.q.length + t.cj.length} questions</button></div>`;
+  }
+  const w = weakness();
+  const card = (x) => { const v = topicPct(x.id), a = S.gt[x.id]; return `<button class="topic" data-gtopic="${esc(x.id)}"><span class="meta"><span class="l"><span class="chip lv">${esc(x.lvl)}</span>${v !== null && v < 70 ? ' <span class="chip warn">à revoir</span>' : ""}</span></span><b>${esc(x.title)}</b><div class="bar ${v !== null && v < 70 ? "gold" : ""}"><span style="width:${v || 0}%"></span></div><span class="small muted">${a ? `${v === null ? "–" : v + " %"} · ${a[1]} réponses` : "Pas encore travaillée"} · ${x.q.length + x.cj.length} exercices</span></button>`; };
+  const prio = w.weakTopic ? w.weakTopic.t : w.newTopic ? w.newTopic.t : null;
+  return `<section class="head"><div><h2>Grammaire &amp; conjugaison</h2><p>Une fiche par point de grammaire : la règle expliquée en français, des exemples à écouter, puis des exercices corrigés. Votre réussite par fiche est suivie pour vous proposer quoi revoir.</p></div></section>
+    ${prio ? `<div class="panel smart" style="gap:8px"><div class="eyebrow">${w.weakTopic ? "À revoir en priorité" : "Prochaine fiche conseillée"}</div><b>${esc(prio.title)} · ${esc(prio.lvl)}</b><div class="actions"><button class="btn primary" data-gtopic="${esc(prio.id)}">Ouvrir la fiche</button><button class="btn" data-practice="topic" data-topic="${esc(prio.id)}">S'entraîner directement</button></div></div>` : ""}
+    <div class="panel" style="gap:8px"><b>Verbes irréguliers</b><span class="small muted">${IRREG.length} verbes classés par niveau, avec audio et exercices.</span><div class="actions"><button class="btn" data-girreg="1">Voir la liste</button><button class="btn" data-practice="irreg">S'entraîner</button></div></div>
+    ${LEVELS.filter((L) => TOPICS.some((x) => x.lvl === L)).map((L) => `<h3 style="margin:8px 0 0">${L} · ${LV_NAME[L]}</h3><div class="topics">${TOPICS.filter((x) => x.lvl === L).map(card).join("")}</div>`).join("")}`;
+}
+
+const CORR = { id: null, all: false };
+function viewCorrections() {
+  const t = CORR.id && S.tests.find((x) => x.id === CORR.id);
+  if (t && t.qs) {
+    const items = t.qs.map((x, k) => ({ ...x, k })).filter((x) => CORR.all || !x.r || !x.r.ok);
+    const nko = t.qs.filter((x) => !x.r || !x.r.ok).length;
+    return `<section class="head"><div><div class="eyebrow"><button class="btn ghost" data-corrback="1">← Toutes mes corrections</button></div><h2>${esc(t.title || "Test")}</h2><p>${esc(frDate(t.d))} · ${t.score} % · ${nko} erreur${nko > 1 ? "s" : ""} sur ${t.qs.length}</p></div></section>
+      <div class="actions"><button class="btn" data-corrall="1">${CORR.all ? "Seulement mes erreurs" : "Voir toutes les questions"}</button>${nko ? `<button class="btn primary" data-corrredo="${t.id}">${ICON.redo}Refaire les ${nko} questions ratées</button>` : ""}</div>
+      ${items.length ? `<div style="display:grid;gap:10px">${items.map(({ q, r, k }) => {
+        const ok = r && r.ok, say = q.reveal || q.sayAfter || (q.sk === "dict" ? q.text : q.say);
+        const prompt = String(q.prompt).includes("___") ? esc(q.prompt).replace("___", '<span class="blank">&nbsp;</span>') : esc(q.prompt);
+        return `<div class="corr ${ok ? "okk" : "ko"}"><span class="lab">Question ${k + 1} · ${esc(SK_NAME[q.sk] || "")} · ${esc(q.lvl || "")}${q.topic && topicById(q.topic) ? " · " + esc(topicById(q.topic).title) : ""}</span>
+          <span>${prompt}</span>${q.hint ? `<span class="small muted">Indice : ${esc(q.hint)}</span>` : ""}
+          <span><span class="lab">Votre réponse : </span><span class="yours ${ok ? "ok-t" : "ko-t"}">${esc(qYour(q, r))}</span>${q.sk === "dict" && r && r.score !== undefined ? ` <span class="small muted">(${r.score} %)</span>` : ""}</span>
+          ${ok && !(r && r.near) ? "" : `<span><span class="lab">Bonne réponse : </span><b>${esc(qGood(q))}</b></span>`}
+          ${q.sk === "dict" && r && r.typed ? diffHtml(compare(q.text, r.typed)) : ""}
+          ${q.reveal && q.sk !== "dict" ? `<span>« ${esc(q.reveal)} »</span>` : ""}${q.tr ? `<span class="small muted">${esc(q.tr)}</span>` : ""}
+          ${q.explain ? `<span class="small muted">${esc(q.explain)}</span>` : ""}
+          ${say && canSpeak() ? `<div class="actions">${audioBtns(say, "Écouter")}</div>` : ""}</div>`;
+      }).join("")}</div>` : `<div class="panel"><p class="muted" style="margin:0">Aucune erreur dans ce test. Bravo.</p></div>`}`;
+  }
+  const list = S.tests.filter((x) => x.qs).slice().reverse();
+  const errs = errList();
+  return `<section class="head"><div><h2>Mes corrections</h2><p>Tous vos tests, examens et séries, question par question : votre réponse, la bonne réponse et l'explication. Les erreurs vont dans votre carnet et reviennent jusqu'à ce que vous les réussissiez deux fois de suite.</p></div></section>
+    <div class="panel smart" style="gap:8px"><b>Carnet d'erreurs : ${errs.length} point${errs.length > 1 ? "s" : ""} à corriger</b>
+      ${errs.length ? `<span class="small muted">Les plus fréquents : ${errs.slice(0, 3).map((e) => esc(e.q.kind === "type" ? e.q.accept[0] : e.q.sk === "dict" ? "dictée" : qGood(e.q))).join(" · ")}</span><div class="actions"><button class="btn primary" data-practice="errors">Réviser mes erreurs</button></div>` : `<span class="small muted">Vide pour l'instant.</span>`}</div>
+    ${list.length ? `<div class="panel"><div class="hist">${list.map((x) => { const nko = x.qs.filter((y) => !y.r || !y.r.ok).length; return `<div><span class="d">${esc(frDate(x.d, { day: "numeric", month: "short" }))}</span><span>${esc(x.title || MODE_NAME[x.mode] || "Test")} · <span class="small muted">${nko} erreur${nko > 1 ? "s" : ""}</span></span><span class="${x.score >= 70 ? "ok-t" : "ko-t"}">${x.score} %</span><button class="btn ghost" data-corr="${x.id}">Voir</button></div>`; }).join("")}</div></div>` : `<div class="panel"><p class="muted" style="margin:0">Vos corrections apparaîtront ici après votre prochaine série ou votre prochain examen.</p></div>`}`;
+}
+
 function viewLevel() {
   const lvl = curLevel(), nx = nextLvl(lvl), ready = readiness(nx);
   const learnedIds = Object.keys(S.srs).filter((id) => ITEMS.has(id));
@@ -1248,14 +1487,14 @@ function viewProfile() {
     </section>`;
 }
 
-const VIEWS = ["accueil", "lecon", "revision", "entrainement", "dialogues", "prononciation", "niveau", "profil", "test"];
+const VIEWS = ["accueil", "lecon", "revision", "entrainement", "grammaire", "corrections", "dialogues", "prononciation", "niveau", "profil", "test"];
 function render() {
   const h = (location.hash || "#accueil").slice(1);
   VIEW = VIEWS.includes(h) ? h : "accueil";
   document.querySelectorAll("nav.tabs a").forEach((a) => { if (a.dataset.v === VIEW) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   let html;
   if (!S.profile && VIEW !== "test") html = viewOnboarding();
-  else html = { accueil: viewHome, lecon: viewLesson, revision: viewReview, entrainement: viewPractice, dialogues: viewDialogues, prononciation: viewPron, niveau: viewLevel, profil: viewProfile, test: viewTest }[VIEW]();
+  else html = { accueil: viewHome, lecon: viewLesson, revision: viewReview, entrainement: viewPractice, grammaire: viewGrammar, corrections: viewCorrections, dialogues: viewDialogues, prononciation: viewPron, niveau: viewLevel, profil: viewProfile, test: viewTest }[VIEW]();
   app.innerHTML = html;
   updateHeader();
 }
@@ -1264,7 +1503,7 @@ document.addEventListener("click", (ev) => {
   stopAudio(); DLG.id = null; DLG.role = null;
   if (location.hash === "#dialogues") { ev.preventDefault(); render(); window.scrollTo(0, 0); }
 });
-window.addEventListener("hashchange", () => { revShown = false; stopAudio(); render(); window.scrollTo(0, 0); });
+window.addEventListener("hashchange", () => { revShown = false; if (location.hash !== "#corrections") CORR.id = null; stopAudio(); render(); window.scrollTo(0, 0); });
 
 /* ================= Événements ================= */
 app.addEventListener("submit", (ev) => {
@@ -1337,7 +1576,20 @@ app.addEventListener("click", (ev) => {
   if (ds.hideans) { revShown = false; render(); return; }
   if (ds.grade) { const id = revQueue[0], g = Number(ds.grade); grade(id, g); revQueue.shift(); if (g === 0) revQueue.push(id); revShown = false; render(); return; }
   if (ds.src) { prSrc = ds.src; render(); return; }
-  if (ds.practice) { startRun("practice", { mode: ds.practice, src: prSrc }); return; }
+  if (ds.practice) { startRun("practice", { mode: ds.practice, src: prSrc, topic: ds.topic, lv: ds.lv }); return; }
+  if (ds.typeok && T) {
+    const v = ($("#typeInput").value || "").trim();
+    if (!v) { toast("Écrivez d'abord votre réponse."); return; }
+    answer(typeCheck(T.qs[T.i], v)); return;
+  }
+  if (ds.typeskip && T) { answer({ ok: false }); return; }
+  if (ds.corr) { CORR.id = Number(ds.corr); CORR.all = false; if (location.hash !== "#corrections") location.hash = "#corrections"; else render(); window.scrollTo(0, 0); return; }
+  if (ds.corrback) { CORR.id = null; render(); window.scrollTo(0, 0); return; }
+  if (ds.corrall) { CORR.all = !CORR.all; render(); return; }
+  if (ds.corrredo) { const t = S.tests.find((x) => x.id === Number(ds.corrredo)); if (t && t.qs) { const qs = t.qs.filter((x) => !x.r || !x.r.ok).map((x) => x.q); if (qs.length) startRun("practice", { mode: "redo", qs }); } return; }
+  if (ds.gtopic !== undefined) { GR.topic = ds.gtopic || null; GR.irreg = false; render(); window.scrollTo(0, 0); return; }
+  if (ds.girreg !== undefined) { GR.irreg = !!ds.girreg; GR.topic = null; render(); window.scrollTo(0, 0); return; }
+  if (ds.glv) { GR.lv = ds.glv; render(); return; }
   if (ds.exam) { startRun("exam", { target: ds.exam }); return; }
   if (ds.placement) { startRun("placement"); return; }
   if (ds.replay) { replayRun(); return; }
@@ -1347,7 +1599,7 @@ app.addEventListener("click", (ev) => {
     const v = ($("#dictInput").value || "").trim();
     if (!v) { toast("Écrivez d'abord ce que vous avez entendu."); return; }
     const q = T.qs[T.i], cmp = compare(q.text, v);
-    answer({ ok: cmp.score >= 80, score: cmp.score, cmp }); return;
+    answer({ ok: cmp.score >= 80, score: cmp.score, cmp, typed: v }); return;
   }
   if (ds.next && T) { nextQ(); return; }
   if (ds.nextpron) { newPron(); render(); return; }
@@ -1388,6 +1640,7 @@ app.addEventListener("change", (ev) => {
   else if (el.id === "optLead") { S.prefs.lead = Number(el.value); save(); render(); }
 });
 app.addEventListener("keydown", (ev) => {
+  if (ev.target.id === "typeInput" && ev.key === "Enter") { ev.preventDefault(); const b = app.querySelector("[data-typeok]"); if (b) b.click(); }
   if (ev.target.id === "dictInput" && ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); const b = app.querySelector("[data-dictok]"); if (b) b.click(); }
 });
 

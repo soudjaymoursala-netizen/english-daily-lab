@@ -29,7 +29,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: audio
-          key: audio-v1-${{ hashFiles('data.js', 'data-general.js', 'data-dialogues.js', 'tools/*') }}
+          key: audio-v1-${{ hashFiles('data*.js', 'tools/*') }}
           restore-keys: audio-v1-
       - name: Générer les fichiers audio (Piper, voix libres)
         run: |
