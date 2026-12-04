@@ -1,0 +1,8 @@
+name = "english-daily-lab-sync"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "SYNC"
+id = "38465a2b82da4e41b44fb147e8d258c8"

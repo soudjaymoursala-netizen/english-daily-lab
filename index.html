@@ -482,6 +482,7 @@ let saveT = null;
 function save() {
   S.upd = Date.now();
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+  if (typeof syncSoon === "function") syncSoon();
 }
 function saveCustom() { try { localStorage.setItem(LS_CUSTOM, JSON.stringify(CUSTOM)); } catch (e) {} }
 let lastAct = 0;
@@ -848,6 +849,99 @@ function gramSchedule(qs, res) {
     r.d = addDays(dkey(), INTERVALS[r.b] || 1);
     S.gtr[id] = r;
   }
+}
+/* ---------- Synchronisation entre appareils (Cloudflare Worker + KV) ----------
+   Un code secret de 16 caractères relie les appareils. Les progressions sont fusionnées, jamais écrasées. */
+const SYNC_URL = "https://english-daily-lab-sync.soudjaymoursala.workers.dev/sync";
+let SYNC_LIVE = false; // le service répond-il ? (sinon la section reste cachée)
+const LS_SYNC = "edl-sync-v1";
+let SYNC = { key: "", at: 0, err: "" };
+try { SYNC = { ...SYNC, ...(JSON.parse(localStorage.getItem(LS_SYNC)) || {}) }; } catch (e) {}
+const syncOn = () => !!SYNC.key && /^https:/.test(SYNC_URL);
+const saveSync = () => { try { localStorage.setItem(LS_SYNC, JSON.stringify(SYNC)); } catch (e) {} };
+const SYNC_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newSyncKey() { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map((x) => SYNC_ABC[x % 32]).join(""); }
+const fmtKey = (k) => k.replace(/(.{4})(?=.)/g, "$1-");
+const cleanKey = (k) => String(k || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function mergeMap(a, b, pickFn) { const o = { ...(a || {}) }; for (const [k, v] of Object.entries(b || {})) o[k] = k in o ? pickFn(o[k], v) : v; return o; }
+const later = (x, y) => (String(x && x.d || x) >= String(y && y.d || y) ? x : y);
+function mergeStates(a, b) {
+  const nw = (b.upd || 0) > (a.upd || 0) ? b : a, od = nw === a ? b : a;
+  const o = { ...od, ...nw, prefs: { ...od.prefs, ...nw.prefs } };
+  o.profile = nw.profile || od.profile;
+  o.level = a.level && b.level ? (lvIdx(a.level) >= lvIdx(b.level) ? a.level : b.level) : a.level || b.level;
+  const lh = new Map(); [...(a.levelHist || []), ...(b.levelHist || [])].forEach((h) => lh.set(h.d + h.lvl + h.how, h));
+  o.levelHist = [...lh.values()].sort((x, y) => x.d.localeCompare(y.d));
+  o.srs = mergeMap(a.srs, b.srs, (x, y) => (x.n !== y.n ? (x.n > y.n ? x : y) : later(x, y)));
+  o.act = mergeMap(a.act, b.act, Math.max); o.min = mergeMap(a.min, b.min, Math.max);
+  const tm = new Map(); [...(a.tests || []), ...(b.tests || [])].forEach((t) => { const k = t.id || t.d + t.kind + t.score + (t.title || ""); const e = tm.get(k); if (!e || (t.qs && !e.qs)) tm.set(k, t); });
+  o.tests = [...tm.values()].sort((x, y) => x.d.localeCompare(y.d) || (x.id || 0) - (y.id || 0)).slice(-80);
+  o.tests.slice(0, -40).forEach((t) => delete t.qs);
+  o.dlg = mergeMap(a.dlg, b.dlg, later);
+  o.days = mergeMap(a.days, b.days, (x, y) => (x.w.length + x.e.length >= y.w.length + y.e.length ? x : y));
+  o.sk = mergeMap(a.sk, b.sk, (x, y) => (x[1] >= y[1] ? x : y)); o.gt = mergeMap(a.gt, b.gt, (x, y) => (x[1] >= y[1] ? x : y));
+  o.err = mergeMap(a.err, b.err, later); o.seenT = mergeMap(a.seenT, b.seenT, later); o.gtr = mergeMap(a.gtr, b.gtr, later);
+  for (const k of ["lastBackup", "pronDay", "offAudioDone", "weekSeen"]) o[k] = [a[k], b[k]].filter(Boolean).sort().pop();
+  o.upd = Math.max(a.upd || 0, b.upd || 0);
+  return o;
+}
+let syncing = false, syncT = null, lastPush = "";
+const stripUpd = (x) => JSON.stringify({ ...x, upd: 0 });
+function syncSoon(ms = 6000) { if (!syncOn()) return; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), ms); }
+function busy() { const a = document.activeElement; return (VIEW === "test" && T && !T.done) || REC.on || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)); }
+async function syncNow(manual) {
+  if (!syncOn() || syncing) return;
+  if (!navigator.onLine) { if (manual) toast("Pas de connexion : la synchro se fera plus tard."); return; }
+  syncing = true;
+  try {
+    const r = await fetch(SYNC_URL, { headers: { "X-Sync-Key": SYNC.key }, cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const o = await r.json();
+    let changed = false;
+    if (o && o.state) {
+      const before = stripUpd(S);
+      S = mergeState(mergeStates(S, mergeState(o.state)));
+      (o.custom || []).forEach((c) => { const n = normalizeCustom(c); if (n && addItem(n, null)) { CUSTOM.push(n); changed = true; } });
+      if (stripUpd(S) !== before) changed = true;
+      if (changed) { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} saveCustom(); revQueue = null; }
+    }
+    const body = JSON.stringify({ v: 1, at: Date.now(), state: S, custom: CUSTOM });
+    const sig = stripUpd(S) + CUSTOM.length;
+    if (sig !== lastPush || !o || !o.state || stripUpd(mergeState(o.state)) !== stripUpd(S)) {
+      const w = await fetch(SYNC_URL, { method: "PUT", headers: { "X-Sync-Key": SYNC.key, "Content-Type": "application/json" }, body });
+      if (!w.ok) throw new Error("HTTP " + w.status);
+      lastPush = sig;
+    }
+    SYNC.at = Date.now(); SYNC.err = ""; saveSync();
+    if (manual) toast(changed ? "Synchronisé : progression des autres appareils fusionnée." : "Synchronisé.");
+    if ((changed || manual || VIEW === "profil") && !busy()) render();
+  } catch (e) {
+    SYNC.err = String(e && e.message || e); saveSync();
+    if (manual) toast("Synchronisation impossible pour l'instant. Réessayez plus tard.");
+  } finally { syncing = false; }
+}
+function syncLink(code) {
+  const k = cleanKey(code);
+  if (!/^[A-HJ-NP-Z2-9]{16}$/.test(k)) { toast("Code invalide : il fait 16 caractères (lettres et chiffres)."); return false; }
+  SYNC = { key: k, at: 0, err: "" }; saveSync(); lastPush = ""; syncNow(true); return true;
+}
+const agoTxt = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`; };
+function syncCheck() {
+  if (!/^https:/.test(SYNC_URL) || !window.fetch || !/^https:/.test(location.protocol)) return;
+  fetch(SYNC_URL.replace(/\/sync$/, "/health"), { cache: "no-store" }).then((r) => r.json()).then((o) => { if (o && o.ok && !SYNC_LIVE) { SYNC_LIVE = true; if ((VIEW === "profil" || !S.profile) && !busy()) render(); } }).catch(() => {});
+}
+function syncPanel() {
+  if (!SYNC_LIVE && !SYNC.key) return "";
+  if (!SYNC.key) return `<section class="panel form"><h3>Synchronisation entre appareils</h3>
+      <span class="small muted">Retrouvez la même progression sur l'iPhone, le PC ou une tablette. Pas de compte : un code secret relie vos appareils. Les données sont gardées sur un serveur Cloudflare, sous ce code.</span>
+      <div class="actions"><button class="btn primary" data-syncnew="1">Activer la synchronisation</button></div>
+      <div class="row"><label class="lbl" for="syncCode">J'ai déjà un code (créé sur un autre appareil)</label><input type="text" id="syncCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+      <div class="actions"><button class="btn" data-synclink="1">Relier cet appareil</button></div></section>`;
+  return `<section class="panel form"><h3>Synchronisation entre appareils</h3>
+      <span class="small muted">Saisissez ce code sur vos autres appareils (Profil, Synchronisation). Gardez-le pour vous : il donne accès à votre progression.</span>
+      <div class="term" style="font-family:var(--f-mono);font-size:1.25rem;letter-spacing:.04em">${esc(fmtKey(SYNC.key))}</div>
+      <span class="small ${SYNC.err ? "ko-t" : "muted"}">${SYNC.err ? `Dernier essai en échec (${esc(SYNC.err)}). L'app réessaiera automatiquement.` : SYNC.at ? `Dernière synchronisation : ${agoTxt(SYNC.at)}.` : "Pas encore synchronisé."}</span>
+      <div class="actions"><button class="btn primary" data-syncnow="1">Synchroniser maintenant</button><button class="btn" data-synccopy="1">Copier le code</button><button class="btn ghost" data-syncoff="1">Désactiver sur cet appareil</button></div></section>`;
 }
 function updateHeader() {
   const due = dueList().length;
@@ -1371,6 +1465,7 @@ function viewOnboarding() {
       <div class="row"><span class="lbl">Domaines professionnels</span>
         <div class="checks">${PRO.map((k) => `<label><input type="checkbox" data-pdom="${k}" ${S.prefs.domains.includes(k) ? "checked" : ""}>${esc(DOM[k].label)}</label>`).join("")}</div></div>
       <div class="row"><label class="lbl" for="pShare">Équilibre métier / anglais général</label><select id="pShare">${[[0.3, "Surtout mon métier (70 % métier)"], [0.5, "Équilibré (50 / 50)"], [0.7, "Surtout anglais général (70 % général)"]].map(([v, l]) => `<option value="${v}" ${S.prefs.genShare === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${SYNC_LIVE ? `<div class="notice"><b>Déjà utilisé sur un autre appareil ?</b> Saisissez votre code de synchronisation pour retrouver votre progression.<div class="actions" style="margin-top:8px"><input type="text" id="syncCode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" style="flex:1;min-width:200px"><button class="btn" type="button" data-synclink="1">Récupérer ma progression</button></div></div>` : ""}
       <div class="actions"><button class="btn primary big" type="submit">Enregistrer et passer le test</button><button class="btn ghost" type="button" data-skiptest="1">Enregistrer sans test (niveau B1 par défaut)</button></div>
     </form></section>`;
 }
@@ -1836,6 +1931,7 @@ function viewProfile() {
         <div class="actions"><button class="btn" data-offdl="1" ${offDl ? "disabled" : ""}>${offDl ? `<span class="spin"></span>Téléchargement… <span id="offProg"></span>` : "Télécharger tout l'audio"}</button></div></div>` : ""}
       <div class="actions">${audioBtns("Let's check the pressure gauge before opening the valve.", "Tester la voix")}</div>
     </section>
+    ${syncPanel()}
     <section class="panel form"><h3>Sauvegarde</h3>
       <span class="small muted">Votre progression est enregistrée dans ce téléphone, sans compte ni serveur. Enregistrez un fichier de sauvegarde chaque semaine (sur iPhone : « Enregistrer dans Fichiers » ou iCloud). ${S.lastBackup ? `Dernière sauvegarde : ${esc(frDate(S.lastBackup, { day: "numeric", month: "long" }))}.` : "Aucune sauvegarde pour l'instant."}</span>
       <div class="actions"><button class="btn primary" data-backup="1">Enregistrer un fichier de sauvegarde</button><button class="btn" id="btnImportFile">Restaurer depuis un fichier</button><input type="file" id="importFile" accept=".json,application/json,text/plain" hidden></div>
@@ -1958,6 +2054,11 @@ app.addEventListener("click", (ev) => {
   if (ds.resume && RESUME) { T = { ...RESUME, plays: 0 }; if (T.res[T.i] && !T.fb) T.i++; location.hash = "#test"; render(); return; }
   if (ds.dropresume) { clearRun(); render(); return; }
   if (ds.backup) { backupFile(); return; }
+  if (ds.syncnew) { SYNC = { key: newSyncKey(), at: 0, err: "" }; saveSync(); lastPush = ""; render(); syncNow(true); return; }
+  if (ds.synclink) { if (syncLink(($("#syncCode") || {}).value)) render(); return; }
+  if (ds.syncnow) { syncNow(true); return; }
+  if (ds.synccopy) { const t = fmtKey(SYNC.key); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast("Code copié.")).catch(() => toast(t)); else toast(t); return; }
+  if (ds.syncoff) { SYNC = { key: "", at: 0, err: "" }; saveSync(); render(); toast("Synchronisation désactivée sur cet appareil. Vos données restent ici et sur les autres appareils."); return; }
   if (ds.weekseen) { S.weekSeen = weekStart(); save(); render(); return; }
   if (ds.cert) { startRun("cert"); return; }
   if (ds.once && T) { if (T.plays) return; T.plays = 1; b.disabled = true; b.lastChild.textContent = "Écoute en cours…"; speak(T.qs[T.i].say, false, b).then(() => { if (b.isConnected) b.lastChild.textContent = "Déjà écouté"; }); return; }
@@ -2069,6 +2170,9 @@ function checkUpdate() {
   }).catch(() => {});
 }
 checkUpdate();
+syncCheck(); syncNow();
+window.addEventListener("online", () => syncNow());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); else if (syncT) { clearTimeout(syncT); syncNow(); } });
 if (!BUILD.startsWith("__") && "serviceWorker" in navigator && location.protocol === "https:") { try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) {} }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
 })();
